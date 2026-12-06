@@ -1,8 +1,8 @@
 # usage-band — install guide for AI agents
 
 usage-band is a Claude Code mod (a plugin of function hooks): an always-on band
-above the prompt showing context fill and every rate-limit window, in the
-desktop app's Code tab and in the terminal. Follow these steps to install it on
+above the prompt showing context fill and every rate-limit window Claude Code
+reports, in the desktop app's Code tab and in the terminal. Follow these steps to install it on
 the user's machine.
 
 ## 1. Preflight
