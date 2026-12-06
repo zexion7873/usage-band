@@ -6,8 +6,9 @@
 
 <img src="docs/band.svg" width="615" title="Drawn by the mod's own bar() from sample figures — not a screenshot." alt="The usage band, drawn by the mod's own bar() from sample figures rather than a screenshot: ctx at 42% with 84k of 200k tokens and a red tick at the 80% auto-compact point, 5h at 67% in amber with 1h48m to reset and its pace tick at 64% drawn white where the fill covers it, wk at 89% in red with 2d21h to reset and its pace tick at 59% likewise white, then cache 83%.">
 
-**Context fill and every rate-limit window, always on, right above the Claude
-Code prompt — in the desktop app's Code tab as well as the terminal.**
+**Context fill and every rate-limit window Claude Code reports, always on, right
+above the Claude Code prompt — in the desktop app's Code tab as well as the
+terminal.**
 
 [![License: MIT](https://img.shields.io/github/license/zexion7873/usage-band?style=flat)](LICENSE)
 [![Surface: desktop | terminal](https://img.shields.io/badge/surface-desktop%20%7C%20terminal-lightgrey?style=flat)](#%EF%B8%8F-desktop-and-terminal)
@@ -208,6 +209,7 @@ with what it sees:
 | No band at all | `claude plugin list` should show `usage-band@usage-band` as loaded. A session picks up plugins only when it starts, so open a new one after installing or updating. Mods also need a recent Claude Code — see Requirements. The band draws in a terminal session (an editor's integrated terminal included) and the desktop app's Code tab; the VS Code extension's panel and the mobile app draw none. |
 | Band missing for a moment | It steps aside while Claude Code shows a survey above the prompt, and draws nothing until the session has started. |
 | No `5h` / `wk` / `spend` | Only the windows Claude Code reports for your account are drawn; `spend` appears only with a spend limit. |
+| No per-model weekly window (Fable) | Claude Code reads it but does not pass it to mods, whichever model the session runs, so `wk` is the account's overall week. Tracked upstream in [anthropics/claude-code#101847](https://github.com/anthropics/claude-code/issues/101847); once mods receive it, the band draws it after `cache`. |
 | A figure looks wrong | Compare it with Claude Code's own usage panel, then [open a bug](https://github.com/zexion7873/usage-band/issues/new?template=bug.yml) with both values and where you ran it. |
 
 ---
