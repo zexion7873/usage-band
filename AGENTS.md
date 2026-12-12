@@ -109,22 +109,21 @@ reds one is a change in behaviour, not a test to update.
   step on the row as well as in the card. That row fits one line in a
   default-width pane only with `BAR.width` at 60, half-cell gaps inside each
   meter, and the cost moved into cache's card: the cost grows without bound,
-  so on the row it wraps sooner or later. Each block's `minWidth` share (`ROW_SHARE`) is proportional to its
-  widest likely content; change what a block can show and its share follows.
-  The shares fill the row whole, so a window with none (a gateway's
-  `spend_limit`, a kind the band does not know) is drawn after `cache` and
-  wraps to a second row; the first stays `ctx`, `5h`, `wk`, `cache`. Each meter
-  pads its right by half a cell inside its share, so a block whose content
-  outgrows it in a narrow pane stays off the next label.
-- **Stretch the bars into a missing window's share.** A verified Ultra plan has
-  no `5h`, an API key has no windows: their shares would sit empty. When the
-  row's shares add up to less than 100 and the desktop reports
-  `e.viewport.columns`, `fit()` costs the row at `CELL_PX` per cell and each
-  block's text at `CHAR_PX` per character, grows every bar on the row alike up
-  to `BAR_MAX`, sets each block's `minWidth` to its cost, and spreads the room a
-  capped bar leaves over the blocks so the gaps stay even; cache takes the rest. Both constants are measured, not reported, so a font or zoom change can
-  wrap the row; `SLACK_PCT` is the margin. `minWidth` must be a whole percent:
-  the engine drops the whole tree for `45.9%`.
+  so on the row it wraps sooner or later. Each meter pads its right by half a
+  cell, so a block on a row with no room left stays off the next label.
+- **Let the bars take the desktop row's spare room, and part the blocks evenly.**
+  `barWidth()` costs the row from `e.viewport.columns` at `CELL_PX` per cell and
+  its figures at `CHAR_PX` per character, and grows every bar alike between
+  `BAR.width` and `BAR_MAX`; `justifyContent="space-between"` spreads what is
+  left, so an error in the estimate never makes the gaps uneven. No block has a
+  `minWidth`: sized to each block's widest likely content, they drew gaps of 30,
+  85 and 88 px around a short `5h` and `wk` (seen 2026-12-13). The price is that
+  the blocks move when a figure gains or loses a character. The constants are
+  measured, not reported, so a font or zoom change can wrap the row;
+  `OUTER_GAP_PX` is the margin. A window outside `FIRST_ROW` (a gateway's
+  `spend_limit`, a kind the band does not know) is drawn after `cache` in a Box
+  with `minWidth="100%"`, which puts it on a second row. A percent there must be
+  whole: the engine drops the whole tree for `45.9%`.
 - **Count the cost's `+~$N` from your last message too.** The same
   `prompt.submit` stores `costUsd` as `costBase`; `session.measure` rebuilds the
   state from its event, so it must carry `costBase` across or the step dies at

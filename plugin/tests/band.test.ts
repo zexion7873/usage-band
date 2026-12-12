@@ -610,7 +610,7 @@ test('two measures landing together raise a window\'s run-out toast once', async
   expect(toasts).toHaveLength(1)
 })
 
-test('a window kind named like an Object member reads as its own name, with no forecast or row share', async ($, on) => {
+test('a window kind named like an Object member reads as its own name, with no forecast or place on the first row', async ($, on) => {
   mock.clock(on, { now: NOW })
   engine(on)
   const toasts: string[] = []
@@ -626,8 +626,7 @@ test('a window kind named like an Object member reads as its own name, with no f
 
   expect(toasts).toEqual([])
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  const blocks = (await desktop.findAll({ type: 'Box' })).filter(b => b.props.gap !== undefined || b.props.justifyContent !== undefined)
-  expect(blocks.map(b => b.props.minWidth ?? 'none')).toEqual(['28%', '12%', 'none'])
+  expect((await desktop.findAll({ type: 'Box' })).filter(b => b.props.minWidth !== undefined).map(b => b.props.minWidth)).toEqual(['100%'])
   const [, window] = await desktop.findAll({ type: 'Svg' })
   expect(window?.props.alt).toMatch(/^constructor: 89% used · reset: \d\d:\d\d$/)
   await desktop.unmount()
@@ -958,21 +957,18 @@ test('desktop band wraps its meters in a narrow pane instead of overlapping them
   // One wrap row for meters and cache: a nested wrap row took a whole line once it overflowed.
   const rows = (await desktop.findAll({ type: 'Box' })).filter(b => b.props.flexWrap !== undefined)
   expect(rows.map(b => [b.props.flexWrap, b.props.rowGap])).toEqual([['wrap', 1]])
-  // Each block holds a share of the row sized to its widest likely content; the shares sum to the whole row, so no gap.
-  expect(rows.map(b => b.props.columnGap)).toEqual([0])
+  // The surface parts the blocks evenly, first at the left edge and last at the right; a minimum width on one would skew that.
+  expect(rows.map(b => b.props.justifyContent)).toEqual(['space-between'])
+  expect((await desktop.findAll({ type: 'Box' })).filter(b => b.props.minWidth !== undefined)).toEqual([])
   const meters = (await desktop.findAll({ type: 'Box' })).filter(b => b.props.gap !== undefined)
   expect(meters.map(b => b.props.gap)).toEqual([0.5, 0.5])
-  // Padding inside the share: a block whose content outgrows it still keeps its figures off the next label.
+  // With no room left to part them, the padding still keeps a block's figures off the next label.
   expect(meters.map(b => b.props.paddingRight)).toEqual([0.5, 0.5])
-  const shares = (await desktop.findAll({ type: 'Box' })).filter(b => b.props.minWidth !== undefined)
-  expect(shares.map(b => b.props.minWidth)).toEqual(['28%', '30%', '12%'])
-  // The last block ends at the right edge, as the first starts at the left, so the row's two margins match.
-  expect(shares.map(b => b.props.justifyContent)).toEqual([undefined, undefined, 'flex-end'])
   expect((await desktop.findAll({ type: 'Box' })).filter(b => b.props.flexGrow !== undefined)).toEqual([])
   await desktop.unmount()
 })
 
-// A verified Ultra plan reports no five-hour window: 5h's 30% of the row would sit empty.
+// A verified Ultra plan reports no five-hour window.
 const measureWeekOnly = ($: Engine) =>
   $.session.measure({
     context: { tokens: 84000, window: 200000, percent: 42 },
@@ -981,36 +977,45 @@ const measureWeekOnly = ($: Engine) =>
     changed: ['context', 'rateLimits'],
   })
 
-test('desktop bars grow into the share of a window the account lacks, alike, and cache still ends the row', async ($, on) => {
+const barWidths = async ($: Engine, columns?: number) => {
+  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop', ...(columns === undefined ? {} : { viewport: { columns, rows: 40 } }) })
+  const bars = await desktop.findAll({ type: 'Svg' })
+  // The image is drawn at the width it is given, or the surface would scale it.
+  for (const b of bars) expect(b.props.source).toContain(`<svg xmlns="http://www.w3.org/2000/svg" width="${b.props.width}"`)
+  await desktop.unmount()
+  return bars.map(b => b.props.width)
+}
+
+test('desktop bars grow alike into the room the figures leave', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on)
+  await $.session.measure({
+    context: { tokens: 84000, window: 200000, percent: 42 },
+    rateLimits: [
+      { kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-06T03:20:00Z' },
+      { kind: 'seven_day', percentUsed: 21, resetsAt: '2026-10-08T21:00:00Z' },
+    ],
+    changed: ['context', 'rateLimits'],
+  })
+  // 98 columns at 7.65 px is 749.7 px. 43 characters (ctx 14, 5h 10, wk 10, cache 9) at 9.6 px cost 412.8, nine 5 px gaps
+  // inside the blocks 45, three 16 px gaps between them 48: 243.9 px left, 81.3 for each bar.
+  expect(await barWidths($, 98)).toEqual([81, 81, 81])
+  // 77 columns is 589.05 px: 27.8 for each bar is under the floor.
+  expect(await barWidths($, 77)).toEqual([60, 60, 60])
+  expect(await barWidths($)).toEqual([60, 60, 60])
+})
+
+test('desktop bars grow further when the account lacks a window, up to a ceiling', async ($, on) => {
   mock.clock(on, { now: NOW })
   engine(on)
   await measureWeekOnly($)
-
-  // 70 columns at 7.65 px is 535.5 px. ctx's text (14 chars at 9.6 px, three half-cell gaps, half-cell padding) costs
-  // 149.7 px and wk's (10 chars) 111.3; cache's 9 chars cost 86.4, 16.1% of the row, so 17, leaving 82 of the 99 points
-  // the slack allows. An 86 px bar makes ctx 235.7 px (44.02%, 45) and wk 197.3 (36.8%, 37): 82. At 87, wk's 198.3 is
-  // 37.03%, 38, one point over.
-  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop', viewport: { columns: 70, rows: 40 } })
-  const bars = await desktop.findAll({ type: 'Svg' })
-  expect(bars.map(s => s.props.width)).toEqual([86, 86])
-  expect(bars[0]?.props.source).toContain('width="86"')
-  const shares = (await desktop.findAll({ type: 'Box' })).filter(b => b.props.minWidth !== undefined)
-  expect(shares.map(b => b.props.minWidth)).toEqual(['45%', '37%', '18%'])
-  await desktop.unmount()
-
-  // At 98 columns (749.7 px) both stop at the 140 px ceiling: ctx 289.7 px (38.6%, 39) and wk 251.3 (33.5%, 34). With
-  // cache's 12 that is 85 of 99, so the 14 spare points go 7 to each block and cache takes what is left.
-  const wide = await $.ui.mount({ ...BAND, surface: 'desktop', viewport: { columns: 98, rows: 40 } })
-  expect((await wide.findAll({ type: 'Svg' })).map(s => s.props.width)).toEqual([140, 140])
-  expect((await wide.findAll({ type: 'Box' })).filter(b => b.props.minWidth !== undefined).map(b => b.props.minWidth)).toEqual([
-    '46%',
-    '41%',
-    '13%',
-  ])
-  await wide.unmount()
+  // 70 columns is 535.5 px. 33 characters cost 316.8, six inner gaps 30, two outer 32: 156.7 left, 78.35 for each bar.
+  expect(await barWidths($, 70)).toEqual([78, 78])
+  // 98 columns would give each 185.
+  expect(await barWidths($, 98)).toEqual([140, 140])
 })
 
-test("desktop bars give way to a window's +N% step, and the row still fits", async ($, on) => {
+test("desktop bars give way to a window's +N% step", async ($, on) => {
   mock.clock(on, { now: NOW })
   engine(on)
   const measureWeek = (percentUsed: number) =>
@@ -1021,63 +1026,12 @@ test("desktop bars give way to a window's +N% step, and the row still fits", asy
     })
   await measureWeek(88)
   await submit($, 'go', 'composer')
+  // 77 columns is 589.05 px. 33 characters (ctx 14, wk 10, cache 9) cost 316.8, six inner gaps 30, two outer 32: 210.25
+  // left, 105.1 for each bar.
+  expect(await barWidths($, 77)).toEqual([105, 105])
   await measureWeek(100)
-
-  // The widest likely row: ctx `100%` `999k/1M` (14 chars) costs 149.7 px; wk `100%` `+12%` `2d21h` (15 chars, four
-  // texts) 163.1. At 98 columns (749.7 px) a 140 px bar makes them 289.7 (38.6%, 39) and 303.1 (40.4%, 41): with cache's
-  // 12, 92 of 99, so 3 spare points each.
-  const wide = await $.ui.mount({ ...BAND, surface: 'desktop', viewport: { columns: 98, rows: 40 } })
-  expect(await wide.find({ type: 'Text', text: /^\+12%$/ })).toBeDefined()
-  expect((await wide.findAll({ type: 'Svg' })).map(s => s.props.width)).toEqual([140, 140])
-  expect((await wide.findAll({ type: 'Box' })).filter(b => b.props.minWidth !== undefined).map(b => b.props.minWidth)).toEqual([
-    '42%',
-    '44%',
-    '14%',
-  ])
-  await wide.unmount()
-
-  // At 77 columns (589.05 px) cache's 9 chars cost 86.4 px, 14.7%, so 15, leaving 84. A 90 px bar makes ctx 239.7
-  // (40.7%, 41) and wk 253.1 (42.97%, 43): 84. At 91, wk's 254.1 is 43.1%, 44, one over.
-  const narrow = await $.ui.mount({ ...BAND, surface: 'desktop', viewport: { columns: 77, rows: 40 } })
-  expect((await narrow.findAll({ type: 'Svg' })).map(s => s.props.width)).toEqual([90, 90])
-  expect((await narrow.findAll({ type: 'Box' })).filter(b => b.props.minWidth !== undefined).map(b => b.props.minWidth)).toEqual([
-    '41%',
-    '43%',
-    '16%',
-  ])
-  await narrow.unmount()
-})
-
-test('desktop bars keep their width when every share is taken or the surface reports no width', async ($, on) => {
-  mock.clock(on, { now: NOW })
-  engine(on)
-  await measureWeekOnly($)
-  const unmeasured = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await unmeasured.findAll({ type: 'Svg' })).map(s => s.props.width)).toEqual([60, 60])
-  expect((await unmeasured.findAll({ type: 'Box' })).filter(b => b.props.minWidth !== undefined).map(b => b.props.minWidth)).toEqual([
-    '28%',
-    '30%',
-    '12%',
-  ])
-  await unmeasured.unmount()
-
-  await $.session.measure({
-    context: { tokens: 84000, window: 200000, percent: 42 },
-    rateLimits: [
-      { kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-06T03:20:00Z' },
-      { kind: 'seven_day', percentUsed: 21, resetsAt: '2026-10-08T21:00:00Z' },
-    ],
-    changed: ['context', 'rateLimits'],
-  })
-  const full = await $.ui.mount({ ...BAND, surface: 'desktop', viewport: { columns: 98, rows: 40 } })
-  expect((await full.findAll({ type: 'Svg' })).map(s => s.props.width)).toEqual([60, 60, 60])
-  expect((await full.findAll({ type: 'Box' })).filter(b => b.props.minWidth !== undefined).map(b => b.props.minWidth)).toEqual([
-    '28%',
-    '30%',
-    '30%',
-    '12%',
-  ])
-  await full.unmount()
+  // `100%` `+12%` `2d21h` makes wk 15: 38 characters cost 364.8, seven inner gaps 35, two outer 32: 157.25 left, 78.6 each.
+  expect(await barWidths($, 77)).toEqual([78, 78])
 })
 
 test('desktop band keeps ctx, 5h, wk and cache on the first row and wraps any other window below them', async ($, on) => {
@@ -1094,9 +1048,9 @@ test('desktop band keeps ctx, 5h, wk and cache on the first row and wraps any ot
   })
 
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  // Blocks in row order: the four shares fill the first row whole, so the spend block, with none, starts the second.
-  const blocks = (await desktop.findAll({ type: 'Box' })).filter(b => b.props.gap !== undefined || b.props.justifyContent !== undefined)
-  expect(blocks.map(b => b.props.minWidth ?? 'none')).toEqual(['28%', '30%', '30%', '12%', 'none'])
+  // The spend block sits in a Box that takes a whole line, so it starts the second row however much room the first has left.
+  const line = (await desktop.findAll({ type: 'Box' })).filter(b => b.props.minWidth !== undefined)
+  expect(line.map(b => b.props.minWidth)).toEqual(['100%'])
   const [, , , spend] = await desktop.findAll({ type: 'Svg' })
   expect(spend?.props.alt).toMatch(/^spend: 37% used/)
   await desktop.unmount()
