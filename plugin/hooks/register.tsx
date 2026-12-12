@@ -11,8 +11,8 @@ const warned = atom({ plugin: 'usage-band', key: 'warned' } as const, [] as stri
 
 const LABELS: Record<string, string> = { five_hour: '5h', seven_day: 'wk', spend_limit: 'spend' }
 const labelOf = (kind: string) => own(LABELS, kind) ?? kind.replaceAll('_', ' ')
-// Desktop row shares, in proportion to each block's widest likely content (`100%`, `199k/200k`, `+12%`, `6d23h`); they sum to 100.
-const ROW_SHARE: Record<string, string> = { ctx: '28%', five_hour: '30%', seven_day: '30%', cache: '12%' }
+// The meters the desktop's first row is sized for; any other window takes the line below.
+const FIRST_ROW = new Set(['ctx', 'five_hour', 'seven_day'])
 const WINDOW_MS: Record<string, number> = { five_hour: 5 * 3_600_000, seven_day: 7 * 86_400_000 }
 
 // The desktop reports its width in cells only; a cell measured ~7.65 CSS px at both 98 and 77 columns (2026-10-31).
@@ -20,40 +20,22 @@ const CELL_PX = 7.65
 // Every character costs the widest one measured on the row (`%`, ~9.6 px): at an average 8.5, wk's figures drew 7 px past
 // their estimate and pushed cache off the row.
 const CHAR_PX = 9.6
-// One point of the row held back for what text cannot cost: the gaps between a block's children drew ~5 px, not half a cell.
-const SLACK_PCT = 1
+// The half-cell gap between a block's children, as the desktop draws it.
+const INNER_GAP_PX = 5
+// The least room the bars leave between two blocks.
+const OUTER_GAP_PX = 16
 // Past ~2.3 times BAR.width a bar outweighs its figures and reads no better; 200 px looked heavy beside 60 px text.
 const BAR_MAX = 140
 
-type RowBlock = { key: string; label: string; figure: string; moved: string; detail: string }
+type RowBlock = { label: string; figure: string; moved: string; detail: string }
 
-// A window the account lacks (5h on a verified Ultra plan, every window on an API key) leaves its share empty. The bars on
-// the row then grow alike into it up to BAR_MAX, room a capped bar leaves is spread over the blocks so the gaps stay even,
-// and cache takes the rest so it still ends at the right edge. A full set of shares, or no measured width, keeps BAR.width.
-const fit = (columns: number | undefined, blocks: RowBlock[], cacheText: string) => {
-  const shares = [...blocks.map(b => b.key), ...(cacheText ? ['cache'] : [])].map(k => parseFloat(own(ROW_SHARE, k) ?? '0'))
-  if (columns === undefined || shares.reduce((a, s) => a + s, 0) >= 100) return undefined
-  const row = columns * CELL_PX
-  const share = (key: string) => (row * parseFloat(own(ROW_SHARE, key) ?? '0')) / 100
-  // Text, the half-cell gaps between a block's children, and its half-cell padding: everything but the bar.
-  const content = blocks.map(b => {
-    const texts = [b.label, b.figure, b.moved, b.detail].filter(Boolean)
-    return texts.join('').length * CHAR_PX + texts.length * 0.5 * CELL_PX + 0.5 * CELL_PX
-  })
-  // Whole percents only: the engine drops a tree whose minWidth reads `45.9%`. Rounded up, so no block's content
-  // outgrows its minimum and pushes cache off the row; the epsilon keeps an exact share from rounding up a point.
-  const pct = (px: number) => Math.ceil((px / row) * 100 - 1e-9)
-  const cachePct = cacheText ? pct(Math.max(share('cache'), cacheText.length * CHAR_PX)) : 0
-  const pctsAt = (w: number) => blocks.map((b, i) => pct(Math.max(share(b.key), content[i]! + w)))
-  let bar = BAR_MAX
-  while (bar > BAR.width && pctsAt(bar).reduce((a, p) => a + p, 0) + cachePct > 100 - SLACK_PCT) bar--
-  if (bar === BAR.width) return undefined
-  const fitted = pctsAt(bar)
-  const spare = 100 - SLACK_PCT - cachePct - fitted.reduce((a, p) => a + p, 0)
-  const pcts = fitted.map(p => p + Math.floor(spare / fitted.length))
-  const minWidth: Record<string, string> = Object.fromEntries(blocks.map((b, i) => [b.key, `${pcts[i]}%`]))
-  minWidth.cache = `${100 - pcts.reduce((a, p) => a + p, 0)}%`
-  return { bar, minWidth }
+// The widest bar, alike for every meter, that keeps the first row on one line.
+const barWidth = (columns: number | undefined, blocks: RowBlock[], cacheText: string) => {
+  if (columns === undefined) return BAR.width
+  const texts = blocks.flatMap(b => [b.label, b.figure, b.moved, b.detail]).filter(Boolean)
+  const figures = (texts.join('') + cacheText).length * CHAR_PX + texts.length * INNER_GAP_PX
+  const room = columns * CELL_PX - figures - blocks.length * OUTER_GAP_PX
+  return Math.min(BAR_MAX, Math.max(BAR.width, Math.floor(room / blocks.length)))
 }
 // The engine's `kind` is an open string: a plain index by `constructor` reads Object.prototype's member.
 const own = <T,>(table: Record<string, T>, key: string) => (Object.hasOwn(table, key) ? table[key] : undefined)
@@ -552,20 +534,18 @@ export const register: Register = on => {
         </Box>
       </Box>
     )
-    const onRow = meters.filter(m => own(ROW_SHARE, m.key) !== undefined)
-    const sized = fit(e.viewport?.columns, onRow, cache || cost)
-    // Only the row's own blocks stretch; a window wrapped below keeps BAR.width.
-    const stretchedTo = (m: (typeof meters)[number]) => (sized && own(sized.minWidth, m.key) ? sized : undefined)
+    const onRow = meters.filter(m => FIRST_ROW.has(m.key))
+    const others = meters.filter(m => !FIRST_ROW.has(m.key))
+    const width = barWidth(e.viewport?.columns, onRow, cache || cost)
     const meterBox = (m: (typeof meters)[number]) => (
-      // A minimum, not a width: content past its share widens the block and wraps the row rather than overlapping.
-      // The padding sits inside that minimum (seen on the desktop), so it costs a full row nothing and parts a crowded one.
-      <Box key={m.key} flexDirection="row" alignItems="center" gap={0.5} minWidth={stretchedTo(m)?.minWidth[m.key] ?? own(ROW_SHARE, m.key)} paddingRight={0.5}>
+      // The padding parts two blocks on a row with no room left to spread.
+      <Box key={m.key} flexDirection="row" alignItems="center" gap={0.5} paddingRight={0.5}>
         {/* The row is full, so a fallback colours ctx's label and names the model in its card. */}
         {m.key === 'ctx' && fallback !== undefined ? <Text color="warning">{m.label}</Text> : <Text dimColor>{m.label}</Text>}
         <Svg
-          source={bar(m.percent, m.marks, stretchedTo(m)?.bar)}
+          source={bar(m.percent, m.marks, width)}
           alt={[m.title, ...m.extra.map(l => l.text), ...m.parts.map(p => `${p.name} about ${p.size}`)].filter(Boolean).join(' · ')}
-          width={stretchedTo(m)?.bar ?? BAR.width}
+          width={width}
           height={BAR.tick}
         />
         {/* Row figures change by themselves; with proportional digits every meter after one would shift. */}
@@ -590,11 +570,11 @@ export const register: Register = on => {
         {below}
         {/* Without wrap a narrow pane (split view) squeezes the meters until their text overlaps.
             One wrap row: a nested one took a whole line once it overflowed, pushing the cost onto a line alone. */}
-        <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={0} rowGap={1}>
+        <Box flexDirection="row" flexWrap="wrap" alignItems="center" justifyContent="space-between" rowGap={1}>
           {onRow.map(meterBox)}
           {/* The cost grows without bound and pushed itself off the row, so it waits in cache's card; with no cache, on the row. */}
           {(cache || cost) && (
-            <Box key="cache" flexDirection="row" alignItems="center" justifyContent="flex-end" minWidth={sized?.minWidth.cache ?? ROW_SHARE.cache}>
+            <Box key="cache" flexDirection="row" alignItems="center">
               {cache && cacheLapsed ? <Text color="warning" tabular>{cache}</Text> : <Text dimColor tabular>{cache || cost}</Text>}
               {cache && (
                 <Box position="absolute" top={0} left={0} display="none" hover={{ display: 'flex' }} flexDirection="column">
@@ -626,8 +606,12 @@ export const register: Register = on => {
               )}
             </Box>
           )}
-          {/* A window with no share (a gateway's spend, a kind this band does not know) wraps below the full first row. */}
-          {meters.filter(m => own(ROW_SHARE, m.key) === undefined).map(meterBox)}
+          {/* A gateway's spend, or a kind this band does not know: the full-width Box forces the line break. */}
+          {others.length > 0 && (
+            <Box key="others" flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1} minWidth="100%">
+              {others.map(meterBox)}
+            </Box>
+          )}
         </Box>
       </Box>
     )

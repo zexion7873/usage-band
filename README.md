@@ -72,10 +72,10 @@ this one comes while there is still time to slow down.
 
 ### 🖥️ Desktop and terminal
 
-On the desktop each meter is a bar. When the account has fewer windows (a
-verified Ultra plan has no `5h`, an API key has none), the bars that are left
-stretch into the room. Hover a bar for a card with its detail, which a
-screen reader also reads:
+On the desktop each meter is a bar, and the bars stretch into the room their
+figures leave: longer in a wide pane, or on an account with fewer windows (a
+verified Ultra plan has no `5h`, an API key has none). Hover a bar for a card
+with its detail, which a screen reader also reads:
 
 - **`ctx`**: the compact point and the five largest context categories. Their
   sizes are a local estimate (`~`) and can differ from `/context`, which counts
