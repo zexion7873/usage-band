@@ -26,17 +26,20 @@ const BREAKDOWN = {
     { name: 'System tools', tokens: 20000, color: 'inactive', isDeferred: false, kind: 'used' },
     { name: 'Free space', tokens: 100000, color: 'inactive', isDeferred: false, kind: 'free' },
   ],
+  rawMaxTokens: 200000,
   isAutoCompactEnabled: true,
   autoCompactThreshold: 160000,
   apiUsage: { input_tokens: 4000, output_tokens: 900, cache_read_input_tokens: 70000, cache_creation_input_tokens: 10000 },
 } as unknown as SessionContextBreakdown
 
-const engine = (on: On) => {
+const BREAKDOWN_1M = { ...BREAKDOWN, rawMaxTokens: 1_000_000 }
+
+const engine = (on: On, breakdown = BREAKDOWN) => {
   on('session.measure', (_, e) => ({ changed: e.changed }))
   on('session.usage', () => ({
     value: {
       startedAt: NOW,
-      context: { tokens: 84000, window: 200000, percent: 42, breakdown: BREAKDOWN },
+      context: { tokens: 84000, window: 200000, percent: 42, breakdown },
       rateLimits: [],
     },
   }))
@@ -648,7 +651,7 @@ test('a window kind the band has no label for reads as words, its underscores as
 
 test('a context a rounding short of a million tokens reads 1M, not 1000k', async ($, on) => {
   mock.clock(on, { now: NOW })
-  engine(on)
+  engine(on, BREAKDOWN_1M)
   await $.session.measure({
     context: { tokens: 999600, window: 1000000, percent: 100 },
     rateLimits: [],
@@ -658,6 +661,33 @@ test('a context a rounding short of a million tokens reads 1M, not 1000k', async
   const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect(await terminalLine(terminal)).toEqual(['ctx 100% (1M/1M) · cache 83%'])
   await terminal.unmount()
+})
+
+// The app's own panel measures against this window too; 36% of the model's 1M read as room that compaction never gives.
+test('ctx measures against the compaction window where it is smaller than the model window', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on, { ...BREAKDOWN, rawMaxTokens: 400000, autoCompactThreshold: 367000 })
+  const context = { tokens: 358000, window: 1_000_000, percent: 36 }
+  const usage = { input_tokens: 0, output_tokens: 500, cache_read_input_tokens: 200000, cache_creation_input_tokens: 0, model: 'm' }
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'tool_use', usage }
+  })
+  await $.session.measure({ context, rateLimits: [], changed: ['context'] })
+
+  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const alt = async () => (await desktop.findAll({ type: 'Svg' }))[0]?.props.alt
+  expect(await alt()).toMatch(/^ctx: 90% used · auto-compact: 92% · /)
+  expect(await desktop.find({ type: 'Text', text: /^358k\/400k$/ })).toBeDefined()
+
+  // A measure that leaves the context alone fetches no breakdown, so it must keep the window already read.
+  await $.session.measure({ context, rateLimits: [{ kind: 'five_hour', percentUsed: 12 }], changed: ['rateLimits'] })
+  expect(await alt()).toMatch(/^ctx: 90% used · auto-compact: 92% · /)
+
+  const stream = $.turn.step({ turnId: 't', index: 0, model: 'm', messageCount: 3 })
+  for await (const _ of stream);
+  await stream.result
+  expect(await alt()).toMatch(/^ctx: 50% used · auto-compact: 92% · /)
+  await desktop.unmount()
 })
 
 test('band shows the context a compaction leaves, not the one it removed', async ($, on) => {
@@ -783,7 +813,7 @@ test('a context with no reading yet holds a dash, not 0%, until a response bring
   on('session.usage', () => ({
     value: {
       startedAt: NOW,
-      context: { window: 1_000_000, breakdown: { ...BREAKDOWN, apiUsage: null } },
+      context: { window: 1_000_000, breakdown: { ...BREAKDOWN_1M, apiUsage: null } },
       rateLimits: [{ kind: 'seven_day', percentUsed: 7 }],
     },
   }))
@@ -843,7 +873,7 @@ test('band keeps small context categories readable', async ($, on) => {
       context: {
         window: 1_000_000,
         breakdown: {
-          ...BREAKDOWN,
+          ...BREAKDOWN_1M,
           categories: [
             { name: 'System prompt', tokens: 5000, color: 'inactive', isDeferred: false, kind: 'used' },
             { name: 'Messages', tokens: 412, color: 'promptBorder', isDeferred: false, kind: 'used' },
@@ -873,7 +903,7 @@ test('desktop meter with detail reveals it in a hover card; one without draws no
       context: {
         window: 1_000_000,
         breakdown: {
-          ...BREAKDOWN,
+          ...BREAKDOWN_1M,
           categories: [
             { name: 'Skills', tokens: 1000, color: 'warning', isDeferred: false, kind: 'used' },
             { name: 'Messages', tokens: 6000, color: 'purple_FOR_SUBAGENTS_ONLY', isDeferred: false, kind: 'used' },
@@ -1017,7 +1047,7 @@ test('desktop bars grow further when the account lacks a window, up to a ceiling
 
 test("desktop bars give way to a window's +N% step", async ($, on) => {
   mock.clock(on, { now: NOW })
-  engine(on)
+  engine(on, BREAKDOWN_1M)
   const measureWeek = (percentUsed: number) =>
     $.session.measure({
       context: { tokens: 999000, window: 1_000_000, percent: 100 },
