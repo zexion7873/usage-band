@@ -127,15 +127,16 @@ const pace = (limit: SessionRateLimit, now: number) => {
 const tokens = (n: number) =>
   n >= 999_500 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`
 
-const detailOf = (breakdown: SessionContextBreakdown | undefined, window: number): UsageBandDetail | undefined => {
+const detailOf = (breakdown: SessionContextBreakdown | undefined): UsageBandDetail | undefined => {
   if (breakdown === undefined) return undefined
   const api = breakdown.apiUsage
   const read = api?.cache_read_input_tokens ?? 0
   const input = api === null ? 0 : read + api.input_tokens + api.cache_creation_input_tokens
   return {
+    compactWindow: breakdown.rawMaxTokens,
     compactPercent:
       breakdown.isAutoCompactEnabled && breakdown.autoCompactThreshold !== undefined
-        ? Math.round((breakdown.autoCompactThreshold / window) * 100)
+        ? Math.round((breakdown.autoCompactThreshold / breakdown.rawMaxTokens) * 100)
         : undefined,
     cacheHitPercent: input > 0 ? Math.round((read / input) * 100) : undefined,
     // The three counts that percent is made of, for cache's own card.
@@ -206,7 +207,6 @@ const snapshot = (
   cost: SessionCost | undefined,
   detail: UsageBandDetail | undefined,
 ): UsageBand => ({
-  contextPercent: context.percent,
   contextTokens: context.tokens,
   contextWindow: context.window,
   rateLimits,
@@ -214,12 +214,6 @@ const snapshot = (
   // Set once the total holds a model priced at another's rates; engines before the field leave it out.
   costUnpriced: (cost as { hasUnknownPrice?: true } | undefined)?.hasUnknownPrice,
   detail,
-})
-
-const withContext = (prev: UsageBand, tokens: number): UsageBand => ({
-  ...prev,
-  contextTokens: tokens,
-  contextPercent: Math.round(clampPct((100 * tokens) / prev.contextWindow)),
 })
 
 // What the terminal line gives up, first to last, once it outgrows the band; a piece is drawn while fewer than its number are
@@ -232,7 +226,7 @@ const AWAITED = ['five_hour', 'seven_day']
 const seed = async ($: EngineInterface) => {
   const { context, rateLimits, cost } = await $.session.usage({ breakdown: 'summary' })
   await update($, usage, () => ({
-    ...snapshot(context, rateLimits, cost, detailOf(context.breakdown, context.window)),
+    ...snapshot(context, rateLimits, cost, detailOf(context.breakdown)),
     limitsPending: rateLimits.length === 0,
   }))
 }
@@ -266,7 +260,7 @@ export const register: Register = on => {
     // Second write so a failed breakdown leaves the headline figures current.
     if (e.changed.includes('context')) {
       const { context } = await $.session.usage({ breakdown: 'summary' })
-      const detail = detailOf(context.breakdown, e.context.window)
+      const detail = detailOf(context.breakdown)
       await update($, usage, prev => prev && { ...prev, detail })
     }
     // The CLI warns near a limit, not ahead of it: this says so while there is still time to slow down.
@@ -300,7 +294,7 @@ export const register: Register = on => {
     if (result.skip !== undefined || result.tokensAfter === undefined || e.agentId !== undefined || e.trigger === 'precompute')
       return result
     const after = result.tokensAfter
-    await update($, usage, prev => prev && withContext(prev, after))
+    await update($, usage, prev => prev && { ...prev, contextTokens: after })
     const { context } = await $.session.usage({ breakdown: 'summary' })
     // tokensAfter is the summary alone; the next request also carries the system prompt, tools and memory files.
     // The breakdown still holds the removed Messages row, so its other used rows are that overhead; no such row, no guess.
@@ -310,8 +304,8 @@ export const register: Register = on => {
     const overhead = messages === undefined ? 0 : used.reduce((sum, c) => sum + c.tokens, 0) - messages.tokens
     // The card lists the summary in place of the removed Messages, so its rows add up to the ctx figure.
     const categories = breakdown?.categories.map(c => (c === messages ? { ...c, tokens: after } : c))
-    const detail = detailOf(breakdown && categories && { ...breakdown, categories }, context.window)
-    await update($, usage, prev => prev && { ...withContext(prev, after + overhead), detail })
+    const detail = detailOf(breakdown && categories && { ...breakdown, categories })
+    await update($, usage, prev => prev && { ...prev, contextTokens: after + overhead, detail })
     return result
   })
 
@@ -332,7 +326,7 @@ export const register: Register = on => {
     const ttl = wrote.ephemeral_1h_input_tokens ? CACHE_HOUR_MS : wrote.ephemeral_5m_input_tokens ? CACHE_SHORT_MS : undefined
     // The engine names another model for a step it falls back on: the windows then burn at another rate.
     const fallbackModel = e.model === sessionModel ? undefined : e.model
-    await update($, usage, prev => prev && { ...withContext(prev, fill), readAt: now, ...cacheWarm(prev, sentAt, ttl), fallbackModel })
+    await update($, usage, prev => prev && { ...prev, contextTokens: fill, readAt: now, ...cacheWarm(prev, sentAt, ttl), fallbackModel })
     // Not at the turn's first measure: with no crossing mid-turn that is its end, and every response after the first would be lost.
     if ((await read($, usage))?.basePending) {
       const { rateLimits } = await $.session.usage()
@@ -350,11 +344,15 @@ export const register: Register = on => {
     // An old reading spread over the time since would forecast a slowdown other sessions may not have had.
     const isRecent = current.readAt !== undefined && now - current.readAt < QUIET_MIN_MS
     const detail = current.detail
-    const ctxPercent = current.contextPercent
+    // Auto-compact fires by this window, so a share of a larger model window reads as room nobody gets. The smaller of the two:
+    // after a /model switch the compaction window is the old model's until the next breakdown.
+    const ctxWindow = Math.min(current.contextWindow, detail?.compactWindow ?? Infinity)
+    const ctxPercent =
+      current.contextTokens === undefined ? undefined : Math.round(clampPct((100 * current.contextTokens) / ctxWindow))
     // Named only while it lasts: both surfaces show the session's model elsewhere, and the row has no room to repeat it.
     const fallback = current.fallbackModel?.replace(/^claude-/, '')
     const ctxDetail =
-      current.contextTokens === undefined ? '' : `${tokens(current.contextTokens)}/${tokens(current.contextWindow)}`
+      current.contextTokens === undefined ? '' : `${tokens(current.contextTokens)}/${tokens(ctxWindow)}`
     const meters = [
       {
         key: 'ctx',

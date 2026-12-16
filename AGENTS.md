@@ -73,6 +73,13 @@ reds one is a change in behaviour, not a test to update.
   46k where that response then reported 74k (2026-11-27). The card's
   `new number` line is plain, as on a window with no reading: a grey square
   there would read as one more category.
+- **Measure `ctx` against the compaction window.** The denominator is the
+  breakdown's `rawMaxTokens`, as in `/context` and the desktop's context panel,
+  not `context.window`, which is the model's: at 358k of a 400k compaction
+  window on a 1M model the panel said 89%, about to compact, while the band
+  said a calm 36% (seen 2026-12-17). So `context.percent` goes unused and the
+  percent is worked out while drawing. A `session.measure` that leaves the
+  context alone fetches no breakdown and must carry the last `detail` across.
 - **Move `ctx` inside a turn.** `session.measure` fires when a turn ends, not
   per response, so `turn.step` writes each main-thread response's input tokens, and
   `session.compact` writes the result's `tokensAfter` — after a compaction

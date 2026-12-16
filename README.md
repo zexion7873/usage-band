@@ -57,7 +57,7 @@ tab cannot run `/plugin` itself, so install from a terminal once.
 
 |   | Item | Meaning |
 |:-:|------|---------|
-| 🧠 | **`ctx`** | Context window fill, `tokens/window` beside it. A red tick marks where auto-compact triggers, white where the fill has passed it. |
+| 🧠 | **`ctx`** | Context window fill, `tokens/window` beside it. The window is the one auto-compact works to, as in `/context` and the desktop's own context panel: a 1M model set to compact within 400k reads `358k/400k`, not `358k/1M`. A red tick marks where auto-compact triggers, white where the fill has passed it. |
 | ⏱️ | **`5h`**, **`wk`** | Each rate-limit window: percent used and time until it resets. A grey tick marks the share of the window already elapsed, white where the fill has passed it — a fill past the tick is burning faster than an even pace. Once a window has moved since your last message, `+N%` beside its percent says how far, and the window's card on the desktop repeats it. The windows are the account's, so every session on it counts toward that step, not only this one — except after 10 minutes or more with no response in this session's main thread (up to an hour for `5h`), or after a `/clear`, `/resume` or `/branch`, when the step counts from your message's first response, leaving out what was spent before you wrote. |
 | 💳 | **`spend`** | The spend limit, when the account has one. |
 | ♻️ | **`cache N%`** | Cache reads as a share of all input tokens in the last response. |
