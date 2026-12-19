@@ -57,13 +57,13 @@ tab cannot run `/plugin` itself, so install from a terminal once.
 
 |   | Item | Meaning |
 |:-:|------|---------|
-| 🧠 | **`ctx`** | Context window fill, `tokens/window` beside it. The window is the one auto-compact works to, as in `/context` and the desktop's own context panel: a 1M model set to compact within 400k reads `358k/400k`, not `358k/1M`. A red tick marks where auto-compact triggers, white where the fill has passed it. |
+| 🧠 | **`ctx`** | Context window fill against the model's whole window, `tokens/window` beside it. A red tick marks where auto-compact triggers, white where the fill has passed it, and the colour tells how far along the way to that tick the fill is: a 1M model set to compact within 400k reads `36% 358k/1M`, in red. `/context` and the desktop's own context panel divide by the compaction window instead, so their percent runs higher. |
 | ⏱️ | **`5h`**, **`wk`** | Each rate-limit window: percent used and time until it resets. A grey tick marks the share of the window already elapsed, white where the fill has passed it — a fill past the tick is burning faster than an even pace. Once a window has moved since your last message, `+N%` beside its percent says how far, and the window's card on the desktop repeats it. The windows are the account's, so every session on it counts toward that step, not only this one — except after 10 minutes or more with no response in this session's main thread (up to an hour for `5h`), or after a `/clear`, `/resume` or `/branch`, when the step counts from your message's first response, leaving out what was spent before you wrote. |
 | 💳 | **`spend`** | The spend limit, when the account has one. |
 | ♻️ | **`cache N%`** | Cache reads as a share of all input tokens in the last response. |
 | 💵 | **`~$N.NN`** | Session cost at API token prices: an estimate Claude Code prices locally, hence the `~`, and it can run over or under the bill. On a subscription the plan counts requests against the `5h` / `wk` limits or bills them as usage credits — fast mode does even with plan usage left — and only the credits are charged on top of the plan. On the desktop it is in the card that opens over `cache`, so the meters keep one row however large it grows. |
 
-Percent turns amber at 60% and red at 85%.
+Percent turns amber at 60% and red at 85% — for `ctx`, of the way to auto-compact.
 
 When a `5h` or `wk` window is on course to run out before it resets, at the
 rate it has burned so far, a toast says so once per window: `5h runs out in

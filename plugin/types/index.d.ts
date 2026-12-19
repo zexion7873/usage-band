@@ -12,8 +12,7 @@ export type UsageBandLimit = {
 export type UsageBandPart = { name: string; tokens: number }
 
 export type UsageBandDetail = {
-  compactWindow: number
-  compactPercent?: number
+  compactAt?: number
   cacheHitPercent?: number
   cacheTokens?: { read: number; written: number; fresh: number }
   contextParts: UsageBandPart[]

@@ -663,8 +663,8 @@ test('a context a rounding short of a million tokens reads 1M, not 1000k', async
   await terminal.unmount()
 })
 
-// The app's own panel measures against this window too; 36% of the model's 1M read as room that compaction never gives.
-test('ctx measures against the compaction window where it is smaller than the model window', async ($, on) => {
+// 36% of a 1M window reads calm while compaction at 367k is one response away: the colour follows the way to the tick.
+test('ctx measures against the model window and is coloured by how near auto-compact is', async ($, on) => {
   mock.clock(on, { now: NOW })
   engine(on, { ...BREAKDOWN, rawMaxTokens: 400000, autoCompactThreshold: 367000 })
   const context = { tokens: 358000, window: 1_000_000, percent: 36 }
@@ -675,18 +675,22 @@ test('ctx measures against the compaction window where it is smaller than the mo
   await $.session.measure({ context, rateLimits: [], changed: ['context'] })
 
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  const alt = async () => (await desktop.findAll({ type: 'Svg' }))[0]?.props.alt
-  expect(await alt()).toMatch(/^ctx: 90% used · auto-compact: 92% · /)
-  expect(await desktop.find({ type: 'Text', text: /^358k\/400k$/ })).toBeDefined()
+  const svg = async () => (await desktop.findAll({ type: 'Svg' }))[0]?.props
+  const figure = async (text: RegExp) => (await desktop.find({ type: 'Text', text }))?.props
+  expect((await svg())?.alt).toMatch(/^ctx: 36% used · auto-compact: 37% · /)
+  expect(await figure(/^358k\/1M$/)).toBeDefined()
+  expect((await figure(/^36%$/))?.color).toBe('error')
+  expect((await svg())?.source).toContain('rx="4" fill="#c04742"/>')
 
-  // A measure that leaves the context alone fetches no breakdown, so it must keep the window already read.
+  // A measure that leaves the context alone fetches no breakdown, so it must keep the threshold already read.
   await $.session.measure({ context, rateLimits: [{ kind: 'five_hour', percentUsed: 12 }], changed: ['rateLimits'] })
-  expect(await alt()).toMatch(/^ctx: 90% used · auto-compact: 92% · /)
+  expect((await svg())?.alt).toMatch(/^ctx: 36% used · auto-compact: 37% · /)
 
   const stream = $.turn.step({ turnId: 't', index: 0, model: 'm', messageCount: 3 })
   for await (const _ of stream);
   await stream.result
-  expect(await alt()).toMatch(/^ctx: 50% used · auto-compact: 92% · /)
+  expect((await svg())?.alt).toMatch(/^ctx: 20% used · auto-compact: 37% · /)
+  expect((await figure(/^20%$/))?.dimColor).toBe(true)
   await desktop.unmount()
 })
 
