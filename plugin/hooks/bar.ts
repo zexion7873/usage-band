@@ -22,11 +22,12 @@ const tick = (percent: number, color: string, fill: number, width: number) => {
   return `<rect x="${x}" width="2" height="${stub}" fill="${color}"/><rect x="${x}" y="${stub}" width="2" height="${BAR.height}" fill="#fff"/><rect x="${x}" y="${BAR.tick - stub}" width="2" height="${stub}" fill="${color}"/>`
 }
 
-export const bar = (percent: number, marks: { percent: number; color: string }[], width = BAR.width) => {
+// `level` colours the fill apart from its length: ctx is coloured by how near auto-compact is, not by its share of the window.
+export const bar = (percent: number, marks: { percent: number; color: string }[], width = BAR.width, level = percent) => {
   const r = BAR.height / 2
   const y = (BAR.tick - BAR.height) / 2
   const light = marks.some(m => m.color === PACE_TICK)
     ? `<style>@media (prefers-color-scheme: light){rect[fill="${PACE_TICK}"]{fill:${PACE_TICK_LIGHT}}}</style>`
     : ''
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${BAR.tick}">${light}<rect y="${y}" width="${width}" height="${BAR.height}" rx="${r}" fill="#888" fill-opacity="0.25"/><rect y="${y}" width="${at(percent, width)}" height="${BAR.height}" rx="${r}" fill="${FILL[tone(percent)]}"/>${marks.map(m => tick(m.percent, m.color, percent, width)).join('')}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${BAR.tick}">${light}<rect y="${y}" width="${width}" height="${BAR.height}" rx="${r}" fill="#888" fill-opacity="0.25"/><rect y="${y}" width="${at(percent, width)}" height="${BAR.height}" rx="${r}" fill="${FILL[tone(level)]}"/>${marks.map(m => tick(m.percent, m.color, percent, width)).join('')}</svg>`
 }
