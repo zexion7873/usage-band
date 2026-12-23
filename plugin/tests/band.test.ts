@@ -1840,6 +1840,16 @@ const measureBoth = ($: Engine, fiveHour: [number, string], wk: [number, string]
     changed: ['rateLimits'],
   })
 
+test('a window on course to last exactly until its reset does not run out before it', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on)
+  const toasts = catchToasts(on)
+  // 5h: half used with half of it, 2h30m, gone. wk: a quarter used with a quarter of it, 42 of 168 hours, gone.
+  await measureBoth($, [50, '2026-10-06T02:30:00Z'], [25, '2026-10-11T06:00:00Z'])
+  expect(toasts).toEqual([])
+  expect(await fiveHourCard($)).toMatch(/^5h: 50% used · time passed: 50% · reset: \d\d:\d\d · at reset: ~100%$/)
+})
+
 test('a window already at its limit has no run-out left to forecast or to warn about', async ($, on) => {
   mock.clock(on, { now: NOW })
   engine(on)
@@ -1925,6 +1935,22 @@ test('a stretch is quiet from ten minutes on, and for 5h up to a full hour', asy
   expect(await messageAfter(10 * 60_000, 43, 12)).toEqual([])
   expect(await messageAfter(10 * 60_000 - 1000, 46, 14)).toEqual(['+2%', '+2%', '+3%', '+3%'])
   expect(await messageAfter(60 * 60_000, 49, 16)).toEqual([])
+})
+
+test("a subagent's response does not end a quiet stretch", async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const { live, measure } = liveEngine(on)
+  await measure($, 40)
+  await clock.advance(20 * 60_000)
+  const stream = $.turn.step({ turnId: 't', index: 0, model: 'm', messageCount: 3, agentId: 'sub' })
+  for await (const _ of stream);
+
+  // Other sessions took wk from 40 to 47 before this message; its own response then adds one point.
+  await submit($, 'go', 'composer')
+  live.wk = 47
+  await mainStep($)
+  await measure($, 48)
+  expect(await steps($)).toEqual(['+1%', '+1%'])
 })
 
 test('after a quiet stretch the old step goes with the first response, which alone reads the usage', async ($, on) => {
