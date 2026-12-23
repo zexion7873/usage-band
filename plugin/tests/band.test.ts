@@ -129,6 +129,19 @@ test('a tick level with the fill, or on an empty bar, keeps its own colour', asy
   expect(bar(66, [{ percent: 67, color: '#9c9c9c' }])).toContain('<rect x="39" width="2" height="12" fill="#9c9c9c"/>')
   expect(bar(0, [{ percent: 0, color: '#9c9c9c' }])).toContain('<rect x="0" width="2" height="12" fill="#9c9c9c"/>')
   expect(bar(0, [{ percent: 0, color: '#9c9c9c' }])).not.toContain('#fff')
+  // 68% ends on pixel 41, the tick's own last pixel: now the fill covers it whole.
+  expect(bar(68, [{ percent: 67, color: '#9c9c9c' }])).toContain('<rect x="39" y="2" width="2" height="8" fill="#fff"/>')
+})
+
+test('a full window, or one past its limit, draws its fill and its tick inside the bar', async () => {
+  expect(bar(50, [{ percent: 100, color: '#c04742' }])).toContain('<rect x="58" width="2" height="12" fill="#c04742"/>')
+  expect(bar(120, [])).toContain('<rect y="2" width="60" height="8" rx="4" fill="#c04742"/>')
+})
+
+test('a bar is blue under 60%, amber from 60% and red from 85%', async () => {
+  for (const [percent, color] of [[59, '#4177d0'], [60, '#bf882e'], [84, '#bf882e'], [85, '#c04742']] as const) {
+    expect(bar(percent, [])).toContain(`rx="4" fill="${color}"/>`)
+  }
 })
 
 test('on the light theme a pace tick darkens, and nothing else changes colour', async () => {
@@ -154,6 +167,12 @@ test('band keeps what the plugins beneath it drew', async ($, on) => {
     const ui = await $.ui.mount({ ...BAND, surface })
     expect(await ui.find({ type: 'Text', text: /^beneath$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^42%$/ })).toBeDefined()
+    // Newer engines stack each plugin's row themselves, so only the band's own column shows whether it kept what next(e) gave it:
+    // that comes first in the column, ahead of the meters.
+    const drawn = await ui.findAll({})
+    const column = drawn.map(d => d.type === 'Box' && d.props.flexDirection === 'column' && d.text.includes('84k/200k')).lastIndexOf(true)
+    expect(column).toBeGreaterThanOrEqual(0)
+    expect(drawn[column + 1]?.text).not.toContain('84k/200k')
     await ui.unmount()
   }
 })
@@ -171,7 +190,9 @@ test('reset countdown keeps moving while the session sits idle', async ($, on) =
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /^3h20m$/ })).toBeDefined()
-  await clock.advance(10 * 60_000)
+  await clock.advance(60_000)
+  expect(await ui.find({ type: 'Text', text: /^3h19m$/ })).toBeDefined()
+  await clock.advance(9 * 60_000)
   expect(await ui.find({ type: 'Text', text: /^3h10m$/ })).toBeDefined()
   await ui.unmount()
 })
@@ -236,7 +257,7 @@ const measureFiveHour = ($: Engine, percentUsed: number, resetsAt: string) =>
     changed: ['context', 'rateLimits'],
   })
 
-const submit = ($: Engine, text: string, kind: 'composer' | 'sdk' | 'task-notification') =>
+const submit = ($: Engine, text: string, kind: 'composer' | 'bridge' | 'sdk' | 'peer' | 'task-notification') =>
   $.prompt.submit({ text, wait: false, origin: { kind } })
 
 const terminalLine = async (ui: Mounted<'terminal', 'AbovePrompt'>) =>
@@ -425,20 +446,23 @@ test('a burst that a reset interrupts starts over, and a spend limit gets a spee
 
 // usage() answers the account's live reading: what this process's latest response reported.
 const liveEngine = (on: On) => {
-  const live = { wk: 40, fiveHour: 10, spend: 30 }
-  const limits = (wk: number, fiveHour: number, spend: number) => [
+  const live = { wk: 40, fiveHour: 10, spend: 30, wkResetsAt: '2026-10-08T21:00:00Z', reads: 0 }
+  const limits = (wk: number, fiveHour: number, spend: number, wkResetsAt = '2026-10-08T21:00:00Z') => [
     { kind: 'five_hour', percentUsed: fiveHour, resetsAt: '2026-10-06T03:20:00Z' },
-    { kind: 'seven_day', percentUsed: wk, resetsAt: '2026-10-08T21:00:00Z' },
+    { kind: 'seven_day', percentUsed: wk, resetsAt: wkResetsAt },
     { kind: 'spend_limit', percentUsed: spend, resetsAt: '2026-10-26T00:00:00Z' },
   ]
   on('session.measure', (_, e) => ({ changed: e.changed }))
-  on('session.usage', () => ({
-    value: {
-      startedAt: NOW,
-      context: { tokens: 84000, window: 200000, percent: 42, breakdown: BREAKDOWN },
-      rateLimits: limits(live.wk, live.fiveHour, live.spend),
-    },
-  }))
+  on('session.usage', () => {
+    live.reads++
+    return {
+      value: {
+        startedAt: NOW,
+        context: { tokens: 84000, window: 200000, percent: 42, breakdown: BREAKDOWN },
+        rateLimits: limits(live.wk, live.fiveHour, live.spend, live.wkResetsAt),
+      },
+    }
+  })
   on('prompt.submit', (_, e) => ({ text: e.text }))
   on('classic.SessionStart', () => ({}))
   on('session.model', () => ({ value: 'm' }))
@@ -449,10 +473,10 @@ const liveEngine = (on: On) => {
   on('ui.render', ($, e) => $.ui.resolve(e).Box({}))
   return {
     live,
-    measure: ($: Engine, wk: number, fiveHour = live.fiveHour, spend = live.spend) =>
+    measure: ($: Engine, wk: number, fiveHour = live.fiveHour, spend = live.spend, wkResetsAt?: string) =>
       $.session.measure({
         context: { tokens: 84000, window: 200000, percent: 42 },
-        rateLimits: limits(wk, fiveHour, spend),
+        rateLimits: limits(wk, fiveHour, spend, wkResetsAt),
         changed: ['rateLimits'],
       }),
   }
@@ -495,6 +519,9 @@ test("after a quiet stretch, +N% counts from your message's first response, not 
   await mainStep($)
   await measure($, 47)
   expect(await steps($)).toEqual([])
+  // That response is where the count starts, though the crossing came before it.
+  await measure($, 49)
+  expect(await steps($)).toEqual(['+2%', '+2%'])
 })
 
 test('after /clear, /resume or /branch the reading carries no date, so your next message counts from its first response', async ($, on) => {
@@ -563,6 +590,9 @@ test("past an hour 5h keeps the base at your message, its first response being t
   await mainStep($)
   await measure($, 43, 12)
   expect(await steps($)).toEqual(['+2%', '+2%'])
+  // wk counts from the first response's 43, on its row and in its card, after 5h's own two.
+  await measure($, 46, 12)
+  expect(await steps($)).toEqual(['+2%', '+2%', '+3%', '+3%'])
 })
 
 test('a window that reset since your last message shows no change from the old one', async ($, on) => {
@@ -946,6 +976,9 @@ test('desktop meter with detail reveals it in a hover card; one without draws no
   // The auto-compact line above them is the card's first line, so it reads as plain text with no square.
   const swatches = await desktop.findAll({ type: 'Text', text: /^■ $/ })
   expect(swatches.map(s => s.props.color)).toEqual(['#3987e5', '#d95926', '#189e71', '#c98502', '#97958d'])
+  // Each card's values sit in a column of their own at its right edge.
+  const values = (await desktop.findAll({ type: 'Box' })).filter(b => b.props.alignItems === 'flex-end')
+  expect(values.map(b => b.text.startsWith('16%') || b.text.startsWith('70k'))).toEqual([true, true])
   await desktop.unmount()
 })
 
@@ -1015,7 +1048,7 @@ const barWidths = async ($: Engine, columns?: number) => {
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop', ...(columns === undefined ? {} : { viewport: { columns, rows: 40 } }) })
   const bars = await desktop.findAll({ type: 'Svg' })
   // The image is drawn at the width it is given, or the surface would scale it.
-  for (const b of bars) expect(b.props.source).toContain(`<svg xmlns="http://www.w3.org/2000/svg" width="${b.props.width}"`)
+  for (const b of bars) expect(b.props.source).toContain(`<svg xmlns="http://www.w3.org/2000/svg" width="${b.props.width}" height="${b.props.height}">`)
   await desktop.unmount()
   return bars.map(b => b.props.width)
 }
@@ -1087,6 +1120,9 @@ test('desktop band keeps ctx, 5h, wk and cache on the first row and wraps any ot
   expect(line.map(b => b.props.minWidth)).toEqual(['100%'])
   const [, , , spend] = await desktop.findAll({ type: 'Svg' })
   expect(spend?.props.alt).toMatch(/^spend: 37% used/)
+  // Drawn ahead of cache, the full-width Box would push cache onto a third row.
+  const texts = (await desktop.findAll({ type: 'Text' })).map(t => t.text)
+  expect(texts.filter(t => t === 'cache 83%' || t === 'spend')).toEqual(['cache 83%', 'spend'])
   await desktop.unmount()
 })
 
@@ -1241,11 +1277,19 @@ test("a response from a model other than the session's names it on both surfaces
   expect(await line()).toEqual(['haiku-5-5 · ctx 42% (84k/200k) · cache 83%'])
   const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect((await terminal.find({ type: 'Text', text: /^haiku-5-5$/ }))?.props.color).toBe('warning')
+  // The name alone: the dot after it stays dim.
+  expect((await terminal.find({ type: 'Text', text: /^ · $/ }))?.props.dimColor).toBe(true)
   await terminal.unmount()
+  // The exception the line exists to show outlasts every figure a narrow terminal drops.
+  const narrow = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 20 }, surface: 'terminal' })
+  expect(await terminalLine(narrow)).toEqual(['haiku-5-5 · ctx 42%'])
+  await narrow.unmount()
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect((await desktop.find({ type: 'Text', text: /^ctx$/ }))?.props.color).toBe('warning')
   const [ctx] = await desktop.findAll({ type: 'Svg' })
   expect(ctx?.props.alt).toBe('ctx: 42% used · auto-compact: 80% · answered by: haiku-5-5 · Messages about 50k · System tools about 20k')
+  // A plain line: a square on it would read as a third rank.
+  expect((await desktop.findAll({ type: 'Text', text: /^■ $/ })).map(s => s.props.color)).toEqual(['#3987e5', '#d95926'])
   await desktop.unmount()
 
   // A measure rebuilds the state from its event; the name rides along. A subagent on another model is no fallback.
@@ -1298,13 +1342,24 @@ test("cache's card counts down to the prompt cache lapsing, and the figure turns
   await clock.advance(59 * 60_000)
   expect(await card()).toEqual({ name: 'lasts', value: '~1m', color: undefined })
 
+  // 20 seconds left are not none.
+  await clock.advance(40_000)
+  expect(await card()).toEqual({ name: 'lasts', value: '~1m', color: undefined })
+
   // A subagent's response does not touch the main thread's cache.
   await step('sub')
-  await clock.advance(2 * 60_000)
+  await clock.advance(20_000)
   expect(await card()).toEqual({ name: 'lapsed', value: 'next message is uncached', color: 'warning' })
+  await clock.advance(60_000)
+  expect(await card()).toEqual({ name: 'lapsed', value: 'next message is uncached', color: 'warning' })
+  const lapsed = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await lapsed.find({ type: 'Text', text: /^next message is uncached$/ }))?.props.color).toBe('warning')
+  await lapsed.unmount()
   const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
   // The figure alone: the dot before it stays dim.
-  expect((await terminal.find({ type: 'Text', text: /^cache 83%$/ }))?.props.color).toBe('warning')
+  const figure = await terminal.find({ type: 'Text', text: /^cache 83%$/ })
+  expect(figure?.props.color).toBe('warning')
+  expect(figure?.props.dimColor).toBe(false)
   await terminal.unmount()
 
   // A response that wrote nothing still read the cache: the same lifetime starts over.
@@ -1445,4 +1500,628 @@ test('terminal line gives up the step on the cost before anything else', async (
 
   expect(await at(47)).toEqual(['ctx 42% (84k/200k) · cache 83% · ~$1.42 +~$0.42'])
   expect(await at(46)).toEqual(['ctx 42% (84k/200k) · cache 83% · ~$1.42'])
+})
+
+test('band steps aside for a survey and keeps what is beneath', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on)
+  const drawn = async (surface: 'terminal' | 'desktop', hasSurvey: boolean) => {
+    const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, hasSurvey }, surface })
+    const elements = (await ui.findAll({})).map(d => [d.type, d.text])
+    await ui.unmount()
+    return elements
+  }
+  // Before the first measurement the band hands back what is beneath and nothing else.
+  const beneath = { terminal: await drawn('terminal', false), desktop: await drawn('desktop', false) }
+  await measureFiveHour($, 12, '2026-10-06T03:20:00Z')
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    expect((await drawn(surface, false)).some(([, text]) => text === '42%')).toBe(true)
+    expect(await drawn(surface, true)).toEqual(beneath[surface])
+  }
+})
+
+const terminalText = async ($: Engine) => {
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const line = await terminalLine(ui)
+  await ui.unmount()
+  return line
+}
+
+const SUMMARY: SessionMessage = { role: 'user', text: 'summary', toolUses: [] }
+
+test('a breakdown that fails leaves the figures current, after a measure and after a compaction', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  // No session.usage beneath: every breakdown fails.
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  on('session.compact', () => ({ messages: [SUMMARY], tokensAfter: 14000 }))
+  on('ui.render', ($, e) => $.ui.resolve(e).Box({}))
+  await $.session.measure({
+    context: { tokens: 84000, window: 200000, percent: 42 },
+    rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-06T03:20:00Z' }],
+    cost: { usd: 1.234 },
+    changed: ['context', 'rateLimits'],
+  })
+  expect(await terminalText($)).toEqual(['ctx 42% (84k/200k) · 5h 12% (3h20m) · ~$1.23'])
+
+  await $.session.compact({ trigger: 'manual', messages: [SUMMARY] })
+  expect(await terminalText($)).toEqual(['ctx 7% (14k/200k) · 5h 12% (3h20m) · ~$1.23'])
+})
+
+// `full` sends a token-count request per tool and memory file; `summary` sends none.
+test('every breakdown the band asks for is the local estimate', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const asked: unknown[] = []
+  on('session.usage', (_, e) => {
+    asked.push(e.breakdown)
+    return { value: { startedAt: NOW, context: { tokens: 84000, window: 200000, percent: 42, breakdown: BREAKDOWN }, rateLimits: [] } }
+  })
+  on('classic.SessionStart', () => ({}))
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  on('session.compact', () => ({ messages: [SUMMARY], tokensAfter: 14000 }))
+
+  await $.classic.SessionStart({ source: 'clear' })
+  expect(asked).toEqual(['summary'])
+  await $.session.measure({ context: { tokens: 84000, window: 200000, percent: 42 }, rateLimits: [], changed: ['context'] })
+  expect(asked).toEqual(['summary', 'summary'])
+  await $.session.compact({ trigger: 'manual', messages: [SUMMARY] })
+  expect(asked).toEqual(['summary', 'summary', 'summary'])
+})
+
+test('every hook hands its event on and its result back unchanged', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const reached: string[] = []
+  const compacted = { messages: [SUMMARY], tokensBefore: 84000, tokensAfter: 14000 }
+  on('session.usage', () => ({ value: { startedAt: NOW, context: { tokens: 84000, window: 200000, percent: 42 }, rateLimits: [] } }))
+  on('session.model', () => ({ value: 'm' }))
+  on('session.start', (_, e) => {
+    reached.push('session.start')
+    return { cwd: e.cwd }
+  })
+  on('classic.SessionStart', () => {
+    reached.push('classic.SessionStart')
+    return {}
+  })
+  on('prompt.submit', (_, e) => {
+    reached.push(`prompt.submit ${e.text}`)
+    return { text: e.text }
+  })
+  on('session.measure', (_, e) => {
+    reached.push('session.measure')
+    return { changed: e.changed }
+  })
+  on('session.compact', () => compacted)
+  on('turn.step', async function* (_, e) {
+    yield { kind: 'text', index: 0, text: 'hel' }
+    yield { kind: 'text', index: 0, text: 'lo' }
+    const usage = { input_tokens: 1000, output_tokens: 500, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: 'm' }
+    return { turnId: e.turnId, index: e.index, answer: 'hello', toolUses: [], stopReason: 'end_turn', usage }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.classic.SessionStart({ source: 'clear' })
+  await submit($, 'as you wrote it', 'composer')
+  await $.session.measure({ context: { tokens: 84000, window: 200000, percent: 42 }, rateLimits: [], changed: [] })
+  expect(reached).toEqual(['session.start', 'classic.SessionStart', 'prompt.submit as you wrote it', 'session.measure'])
+  expect(await $.session.compact({ trigger: 'manual', messages: [SUMMARY] })).toEqual(compacted)
+  const chunks: unknown[] = []
+  for await (const chunk of $.turn.step({ turnId: 't', index: 0, model: 'm', messageCount: 3 })) chunks.push(chunk)
+  expect(chunks).toEqual([{ kind: 'text', index: 0, text: 'hel' }, { kind: 'text', index: 0, text: 'lo' }])
+})
+
+test('a response or a compaction before the first measurement draws nothing', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on)
+  on('session.compact', () => ({ messages: [SUMMARY], tokensAfter: 14000 }))
+  on('turn.step', async function* (_, e) {
+    const usage = { input_tokens: 1000, output_tokens: 500, cache_read_input_tokens: 0, cache_creation_input_tokens: 9000, ephemeral_1h_input_tokens: 9000, model: 'm' }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage }
+  })
+
+  await mainStep($)
+  expect(await terminalText($)).toEqual([])
+  await $.session.compact({ trigger: 'manual', messages: [SUMMARY] })
+  expect(await terminalText($)).toEqual([])
+})
+
+test("an automatic compaction moves ctx; one that is a subagent's, precomputed, or of no reported size does not", async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on)
+  let tokensAfter: number | undefined = 14000
+  on('session.compact', () => ({ messages: [SUMMARY], tokensAfter }))
+  await $.session.measure({ context: { tokens: 84000, window: 200000, percent: 42 }, rateLimits: [], changed: ['context'] })
+  const before = ['ctx 42% (84k/200k) · cache 83%']
+
+  await $.session.compact({ trigger: 'auto', messages: [SUMMARY], agentId: 'sub' })
+  expect(await terminalText($)).toEqual(before)
+  await $.session.compact({ trigger: 'precompute', messages: [SUMMARY] })
+  expect(await terminalText($)).toEqual(before)
+  tokensAfter = undefined
+  await $.session.compact({ trigger: 'auto', messages: [SUMMARY] })
+  expect(await terminalText($)).toEqual(before)
+
+  // The 14k summary plus the 20k of System tools.
+  tokensAfter = 14000
+  await $.session.compact({ trigger: 'auto', messages: [SUMMARY] })
+  expect(await terminalText($)).toEqual(['ctx 17% (34k/200k) · cache 83%'])
+})
+
+test('with auto-compact off ctx has no tick and is coloured by its percent, amber on both surfaces', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on, { ...BREAKDOWN, isAutoCompactEnabled: false })
+  // 140k is 70% of the window; against the 160k threshold no longer in force it would be 88%, and red.
+  await $.session.measure({
+    context: { tokens: 140000, window: 200000, percent: 70 },
+    rateLimits: [{ kind: 'five_hour', percentUsed: 12 }],
+    changed: ['context', 'rateLimits'],
+  })
+
+  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const [ctx] = await desktop.findAll({ type: 'Svg' })
+  expect(ctx?.props.alt).toBe('ctx: 70% used · Messages about 50k · System tools about 20k')
+  expect(ctx?.props.source).toContain('rx="4" fill="#bf882e"/></svg>')
+  expect((await desktop.find({ type: 'Text', text: /^70%$/ }))?.props.color).toBe('warning')
+  await desktop.unmount()
+
+  const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await terminal.find({ type: 'Text', text: /^70%$/ }))?.props.color).toBe('warning')
+  expect((await terminal.find({ type: 'Text', text: /^12%$/ }))?.props.dimColor).toBe(true)
+  await terminal.unmount()
+})
+
+test('a context past its window, or a compact point past it, reads 100%', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  // A 1M model's threshold and fill, answered for by a fallback with a 200k window.
+  engine(on, { ...BREAKDOWN, autoCompactThreshold: 367000 })
+  await $.session.measure({ context: { tokens: 210000, window: 200000, percent: 100 }, rateLimits: [], changed: ['context'] })
+
+  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const [ctx] = await desktop.findAll({ type: 'Svg' })
+  expect(ctx?.props.alt).toBe('ctx: 100% used · auto-compact: 100% · Messages about 50k · System tools about 20k')
+  await desktop.unmount()
+})
+
+test('ctx\'s card lists only what occupies the window', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on, {
+    ...BREAKDOWN,
+    categories: [
+      ...BREAKDOWN.categories,
+      { name: 'MCP tools (deferred)', tokens: 60000, color: 'inactive', isDeferred: true, kind: 'deferred' },
+      { name: 'Autocompact buffer', tokens: 40000, color: 'inactive', isDeferred: false, kind: 'buffer' },
+    ],
+  } as SessionContextBreakdown)
+  await $.session.measure({ context: { tokens: 84000, window: 200000, percent: 42 }, rateLimits: [], changed: ['context'] })
+
+  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const [ctx] = await desktop.findAll({ type: 'Svg' })
+  expect(ctx?.props.alt).toBe('ctx: 42% used · auto-compact: 80% · Messages about 50k · System tools about 20k')
+  await desktop.unmount()
+})
+
+test('token counts read to the nearest thousand, and from a million to its nearest tenth', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on)
+  const read = async (tokens: number, window: number) => {
+    await $.session.measure({ context: { tokens, window }, rateLimits: [], changed: ['context'] })
+    return terminalText($)
+  }
+  expect(await read(1000, 100000)).toEqual(['ctx 1% (1k/100k) · cache 83%'])
+  expect(await read(84600, 200000)).toEqual(['ctx 42% (85k/200k) · cache 83%'])
+  expect(await read(999500, 1_000_000)).toEqual(['ctx 100% (1M/1M) · cache 83%'])
+  expect(await read(1_240_000, 2_000_000)).toEqual(['ctx 62% (1.2M/2M) · cache 83%'])
+})
+
+test("cache's percent is the nearest whole one, and its card pairs each count with its name", async ($, on) => {
+  mock.clock(on, { now: NOW })
+  // 70,000 of 79,900 is 87.6%.
+  engine(on, {
+    ...BREAKDOWN,
+    apiUsage: { input_tokens: 900, output_tokens: 900, cache_read_input_tokens: 70000, cache_creation_input_tokens: 9000 },
+  } as SessionContextBreakdown)
+  await $.session.measure({ context: { tokens: 84000, window: 200000, percent: 42 }, rateLimits: [], changed: ['context'] })
+
+  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const texts = (await desktop.findAll({ type: 'Text' })).map(t => t.text)
+  // Names in one column, then values in the other. A session with no cost has no cost lines below them.
+  expect([...new Set(texts.slice(texts.indexOf('cache 88%')))]).toEqual(['cache 88%', 'cache: 88% read', 'read', 'written', 'not cached', '70k', '9k', '900'])
+  await desktop.unmount()
+})
+
+test('a countdown reads days and hours from a day up, and to the nearest minute under an hour', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on)
+  await $.session.measure({
+    context: { tokens: 84000, window: 200000, percent: 42 },
+    rateLimits: [
+      { kind: 'five_hour', percentUsed: 5, resetsAt: '2026-10-06T00:45:40Z' },
+      { kind: 'seven_day', percentUsed: 5, resetsAt: '2026-10-07T03:00:00Z' },
+    ],
+    changed: ['context', 'rateLimits'],
+  })
+  expect(await terminalText($)).toEqual(['ctx 42% (84k/200k) · 5h 5% (46m) · wk 5% (1d3h) · cache 83%'])
+})
+
+// Built from local fields, so the expected clock is a literal in any time zone; a machine on UTC cannot tell local from UTC.
+test('a reset reads in local time, with its weekday from a day away and its date past a week', async ($, on) => {
+  mock.clock(on, { now: new Date(2026, 9, 6, 9, 30).getTime() })
+  engine(on)
+  const resets = [
+    [new Date(2026, 9, 7, 9, 29), '09:29'],
+    [new Date(2026, 9, 7, 9, 30), 'Wed 09:30'],
+    [new Date(2026, 9, 8, 21, 5), 'Thu 21:05'],
+    [new Date(2026, 9, 9, 9, 30), 'Fri 09:30'],
+    [new Date(2026, 9, 10, 9, 30), 'Sat 09:30'],
+    [new Date(2026, 9, 11, 9, 30), 'Sun 09:30'],
+    [new Date(2026, 9, 12, 9, 30), 'Mon 09:30'],
+    [new Date(2026, 9, 13, 9, 30), 'Tue 09:30'],
+    [new Date(2026, 9, 13, 9, 31), 'Oct 13 09:31'],
+    [new Date(2026, 10, 5, 8, 5), 'Nov 5 08:05'],
+    [new Date(2026, 11, 24, 8, 5), 'Dec 24 08:05'],
+    [new Date(2027, 0, 1, 8, 5), 'Jan 1 08:05'],
+    [new Date(2027, 1, 2, 8, 5), 'Feb 2 08:05'],
+    [new Date(2027, 2, 3, 8, 5), 'Mar 3 08:05'],
+    [new Date(2027, 3, 4, 8, 5), 'Apr 4 08:05'],
+    [new Date(2027, 4, 5, 8, 5), 'May 5 08:05'],
+    [new Date(2027, 5, 6, 8, 5), 'Jun 6 08:05'],
+    [new Date(2027, 6, 7, 8, 5), 'Jul 7 08:05'],
+    [new Date(2027, 7, 8, 8, 5), 'Aug 8 08:05'],
+    [new Date(2027, 8, 9, 8, 5), 'Sep 9 08:05'],
+  ] as const
+  await $.session.measure({
+    context: { tokens: 84000, window: 200000, percent: 42 },
+    rateLimits: resets.map(([at], i) => ({ kind: `w${i}`, percentUsed: 5, resetsAt: at.toISOString() })),
+    changed: ['context', 'rateLimits'],
+  })
+
+  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const alts = (await desktop.findAll({ type: 'Svg' })).slice(1).map(s => s.props.alt)
+  expect(alts).toEqual(resets.map(([, clock], i) => `w${i}: 5% used · reset: ${clock}`))
+  await desktop.unmount()
+})
+
+test('rate-limit forecast starts at exactly a tenth of the window', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on)
+  // 29 of 5h's 300 minutes gone, then 30: 5% in a tenth of the window ends at 50%.
+  await measureFiveHour($, 5, '2026-10-06T04:31:00Z')
+  expect(await fiveHourCard($)).toMatch(/^5h: 5% used · time passed: 10% · reset: \d\d:\d\d$/)
+  await measureFiveHour($, 5, '2026-10-06T04:30:00Z')
+  expect(await fiveHourCard($)).toMatch(/^5h: 5% used · time passed: 10% · reset: \d\d:\d\d · at reset: ~50%$/)
+})
+
+test('rate-limit forecast waits for a dated reading', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  liveEngine(on)
+  // The re-read after /clear holds this process's last reading, however old.
+  await $.classic.SessionStart({ source: 'clear' })
+  expect(await fiveHourCard($)).toMatch(/^5h: 10% used · time passed: 33% · reset: \d\d:\d\d$/)
+})
+
+test('a window whose reset is further off than it is long has none of its time passed', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on)
+  await measureFiveHour($, 2, '2026-10-06T05:05:00Z')
+  expect(await fiveHourCard($)).toMatch(/^5h: 2% used · time passed: 0% · reset: \d\d:\d\d$/)
+})
+
+test('a window reads reset from the very moment it resets, its bar empty and its dash dim', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  engine(on)
+  await measureFiveHour($, 89, '2026-10-06T03:20:00Z')
+  await clock.advance(3 * 3_600_000 + 20 * 60_000)
+
+  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const [, fiveHour] = await desktop.findAll({ type: 'Svg' })
+  expect(fiveHour?.props.alt).toMatch(/^5h: reset · /)
+  expect(fiveHour?.props.source).toContain('<rect y="2" width="0" height="8" rx="4"')
+  expect((await desktop.find({ type: 'Text', text: /^—$/ }))?.props.dimColor).toBe(true)
+  await desktop.unmount()
+})
+
+type Toast = { text: string; timeoutMs?: number }
+
+const catchToasts = (on: On) => {
+  const toasts: Toast[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e)
+    return { value: undefined }
+  })
+  return toasts
+}
+
+const measureBoth = ($: Engine, fiveHour: [number, string], wk: [number, string]) =>
+  $.session.measure({
+    context: { tokens: 84000, window: 200000, percent: 42 },
+    rateLimits: [
+      { kind: 'five_hour', percentUsed: fiveHour[0], resetsAt: fiveHour[1] },
+      { kind: 'seven_day', percentUsed: wk[0], resetsAt: wk[1] },
+    ],
+    changed: ['rateLimits'],
+  })
+
+test('a window already at its limit has no run-out left to forecast or to warn about', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on)
+  const toasts = catchToasts(on)
+  await measureBoth($, [100, '2026-10-06T03:20:00Z'], [21, '2026-10-08T21:00:00Z'])
+  expect(toasts).toEqual([])
+  expect(await fiveHourCard($)).toMatch(/^5h: 100% used · time passed: 33% · reset: \d\d:\d\d$/)
+})
+
+test('the run-out toast counts windows apart by kind and by reset, and stays up 15 seconds', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  engine(on)
+  const toasts = catchToasts(on)
+  const names = () => toasts.map(t => t.text.split(' ')[0])
+  // 5h at 60% with 2h gone runs out; wk at 21% does not, then at 89% does, though 5h ahead of it is already warned.
+  await measureBoth($, [60, '2026-10-06T03:00:00Z'], [21, '2026-10-08T21:00:00Z'])
+  expect(names()).toEqual(['5h'])
+  await measureBoth($, [61, '2026-10-06T03:00:00Z'], [89, '2026-10-08T21:00:00Z'])
+  expect(names()).toEqual(['5h', 'wk'])
+  // The next 5h window is a new one to warn about.
+  await clock.advance(5 * 3_600_000)
+  await measureBoth($, [60, '2026-10-06T08:00:00Z'], [89, '2026-10-08T21:00:00Z'])
+  expect(names()).toEqual(['5h', 'wk', '5h'])
+  expect(toasts.map(t => t.timeoutMs)).toEqual([15000, 15000, 15000])
+})
+
+test('two windows that reset at one moment each raise their own toast', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on)
+  const toasts = catchToasts(on)
+  // wk at 99% with 165 of its 168 hours gone runs out 1h40m on.
+  await measureBoth($, [60, '2026-10-06T03:00:00Z'], [99, '2026-10-06T03:00:00Z'])
+  expect(toasts.map(t => t.text.split(',')[0])).toEqual(['5h runs out in ~1h20m', 'wk runs out in ~1h40m'])
+})
+
+test('two windows that reset at one moment each count their own +N%', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const { live, measure } = liveEngine(on)
+  const shared = '2026-10-06T03:20:00Z'
+  live.wkResetsAt = shared
+  await measure($, 40, 10, 30, shared)
+  await submit($, 'go', 'composer')
+  await measure($, 43, 12, 30, shared)
+  expect(await steps($)).toEqual(['+2%', '+2%', '+3%', '+3%'])
+
+  // After a quiet stretch the first response's own figure for each window is its base.
+  await clock.advance(20 * 60_000)
+  await submit($, 'again', 'composer')
+  live.fiveHour = 13
+  live.wk = 45
+  await mainStep($)
+  await measure($, 49, 14, 30, shared)
+  expect(await steps($)).toEqual(['+1%', '+1%', '+4%', '+4%'])
+})
+
+test("a message through Remote Control starts +N% over; a background agent's report does not", async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const { measure } = liveEngine(on)
+  await measure($, 40)
+  await submit($, 'go', 'composer')
+  await measure($, 42)
+  await submit($, 'from my phone', 'bridge')
+  await measure($, 43)
+  expect(await steps($)).toEqual(['+1%', '+1%'])
+  await submit($, '<agent-message from="a1">', 'peer')
+  await measure($, 45)
+  expect(await steps($)).toEqual(['+3%', '+3%'])
+})
+
+test('a stretch is quiet from ten minutes on, and for 5h up to a full hour', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const { live, measure } = liveEngine(on)
+  const messageAfter = async (ms: number, wk: number, fiveHour: number) => {
+    await clock.advance(ms)
+    await submit($, 'go', 'composer')
+    live.wk = wk
+    live.fiveHour = fiveHour
+    await mainStep($)
+    await measure($, wk, fiveHour)
+    return steps($)
+  }
+  await measure($, 40, 10)
+  expect(await messageAfter(10 * 60_000, 43, 12)).toEqual([])
+  expect(await messageAfter(10 * 60_000 - 1000, 46, 14)).toEqual(['+2%', '+2%', '+3%', '+3%'])
+  expect(await messageAfter(60 * 60_000, 49, 16)).toEqual([])
+})
+
+test('after a quiet stretch the old step goes with the first response, which alone reads the usage', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const { live, measure } = liveEngine(on)
+  await measure($, 40)
+  await submit($, 'go', 'composer')
+  await mainStep($)
+  await measure($, 43)
+  // The message came right after a reading, and a measure that leaves the context alone needs no breakdown.
+  expect(live.reads).toBe(0)
+
+  await clock.advance(20 * 60_000)
+  await submit($, 'again', 'composer')
+  expect(await steps($)).toEqual(['+3%', '+3%'])
+  live.wk = 43
+  await mainStep($)
+  expect(await steps($)).toEqual([])
+  await mainStep($)
+  expect(live.reads).toBe(1)
+})
+
+test('a first response that reports no reading of a window counts it from the last one', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const { live, measure } = liveEngine(on)
+  await measure($, 40)
+  await clock.advance(20 * 60_000)
+  await submit($, 'go', 'composer')
+  // usage() answers for the week after.
+  live.wkResetsAt = '2026-10-15T21:00:00Z'
+  live.wk = 1
+  await mainStep($)
+  await measure($, 43)
+  expect(await steps($)).toEqual(['+3%', '+3%'])
+})
+
+test('a reading that fell shows no step, and a burst it broke no speed', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  engine(on)
+  await measureFiveHour($, 12, '2026-10-06T03:20:00Z')
+  await submit($, 'go', 'composer')
+  // Rises at 4, 8, 16 and 20 min, but the last reading is a point under the first.
+  for (const pct of [13, 14, 10, 11, 12]) {
+    await clock.advance(4 * 60_000)
+    await measureFiveHour($, pct, '2026-10-06T03:20:00Z')
+  }
+  expect(await fiveHourCard($)).not.toContain('at this speed')
+  await measureFiveHour($, 11, '2026-10-06T03:20:00Z')
+  expect(await terminalText($)).toEqual(['ctx 42% (84k/200k) · 5h 11% (3h0m) · wk 89% (2d20h) · cache 83%'])
+})
+
+test('a burst of exactly ten minutes has a speed, drawn above the step', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  engine(on)
+  await measureFiveHour($, 12, '2026-10-06T03:20:00Z')
+  await submit($, 'go', 'composer')
+  // Rises at 5, 10 and 15 min: 2 points in 10 min, so the 85 left last 425 min.
+  for (const pct of [13, 14, 15]) {
+    await clock.advance(5 * 60_000)
+    await measureFiveHour($, pct, '2026-10-06T03:20:00Z')
+  }
+  expect(await fiveHourCard($)).toMatch(
+    /^5h: 15% used · time passed: 38% · reset: \d\d:\d\d · at reset: ~39% · at this speed: ~7h5m left · since last message: \+3%$/,
+  )
+  // A grey square each for 5h's forecast, speed and step and wk's run-out, after ctx's two ranks.
+  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const grey = '#97958d'
+  expect((await desktop.findAll({ type: 'Text', text: /^■ $/ })).map(s => s.props.color)).toEqual(['#3987e5', '#d95926', grey, grey, grey, grey])
+  await desktop.unmount()
+})
+
+test('a 5h burst holds through a gap of exactly 15 minutes, and no longer', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  engine(on)
+  await measureFiveHour($, 12, '2026-10-06T04:00:00Z')
+  // Rises at 15, 30 and 45 min: 2 points in 30 min, so the 85 left last 1275 min.
+  for (const pct of [13, 14, 15]) {
+    await clock.advance(15 * 60_000)
+    await measureFiveHour($, pct, '2026-10-06T04:00:00Z')
+  }
+  await clock.advance(15 * 60_000)
+  expect(await fiveHourCard($)).toContain('at this speed: ~21h15m left')
+  await clock.advance(30_000)
+  expect(await fiveHourCard($)).not.toContain('at this speed')
+})
+
+test('on a plan the cost step stays in cache\'s card, counted from your message after a quiet stretch too', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  engine(on)
+  const measure = (usd: number) =>
+    $.session.measure({
+      context: { tokens: 84000, window: 200000, percent: 42 },
+      rateLimits: [{ kind: 'seven_day', percentUsed: 7 }],
+      cost: { usd },
+      changed: ['context'],
+    })
+  const step = async () => {
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    const shown = (await ui.findAll({ type: 'Text', text: /^\+/ })).map(t => t.text)
+    await ui.unmount()
+    return shown
+  }
+  await measure(1)
+  await submit($, 'go', 'composer')
+  // Under half a cent would read +~$0.00.
+  await measure(1.004)
+  expect(await step()).toEqual([])
+  await clock.advance(20 * 60_000)
+  await submit($, 'again', 'composer')
+  await measure(1.424)
+  expect(await step()).toEqual(['+~$0.42'])
+})
+
+test('a long response dates the reading by its end and the cache by its start', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  engine(on)
+  on('turn.step', async function* (_, e) {
+    await clock.advance(9 * 60_000)
+    const usage = { input_tokens: 4000, output_tokens: 500, cache_read_input_tokens: 70000, cache_creation_input_tokens: 10000, ephemeral_1h_input_tokens: 10000, model: 'm' }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage }
+  })
+  await measureFiveHour($, 12, '2026-10-06T03:20:00Z')
+  await mainStep($)
+  await clock.advance(5 * 60_000)
+
+  // The response ended 5 min ago, so the reading is recent: 12% with 114 of 300 min gone ends near 32%.
+  expect(await fiveHourCard($)).toContain('at reset: ~32%')
+  // Its request began 14 min ago, so 46 of the hour are left.
+  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await desktop.find({ type: 'Text', text: /^~46m$/ })).toBeDefined()
+  await desktop.unmount()
+})
+
+test('a model switched to while the old one is still answering makes no fallback of the old one', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  let sessionModel = 'claude-sonnet-5-5'
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  on('session.model', () => ({ value: sessionModel }))
+  on('turn.step', async function* (_, e) {
+    sessionModel = 'claude-haiku-5-5'
+    const usage = { input_tokens: 4000, output_tokens: 500, cache_read_input_tokens: 70000, cache_creation_input_tokens: 10000, model: e.model }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage }
+  })
+  on('ui.render', ($, e) => $.ui.resolve(e).Box({}))
+  await $.session.measure({ context: { tokens: 84000, window: 200000, percent: 42 }, rateLimits: [], changed: [] })
+  for await (const _ of $.turn.step({ turnId: 't', index: 0, model: 'claude-sonnet-5-5', messageCount: 3 }));
+  expect(await terminalText($)).toEqual(['ctx 42% (84k/200k)'])
+})
+
+test("a fallback colours ctx's label and no other", async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on)
+  on('turn.step', async function* (_, e) {
+    const usage = { input_tokens: 4000, output_tokens: 500, cache_read_input_tokens: 70000, cache_creation_input_tokens: 10000, model: e.model }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage }
+  })
+  await measureFiveHour($, 12, '2026-10-06T03:20:00Z')
+  for await (const _ of $.turn.step({ turnId: 't', index: 0, model: 'claude-haiku-5-5', messageCount: 3 }));
+
+  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const labels = await desktop.findAll({ type: 'Text', text: /^(ctx|5h|wk)$/ })
+  expect(labels.map(t => t.props.color)).toEqual(['warning', undefined, undefined])
+  await desktop.unmount()
+})
+
+test('a cost on the row stays there once the prompt cache has lapsed, and the bars leave it room', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  on('session.model', () => ({ value: 'm' }))
+  on('session.usage', () => ({ value: { startedAt: NOW, context: { tokens: 84000, window: 200000, percent: 42 }, rateLimits: [] } }))
+  on('turn.step', async function* (_, e) {
+    const usage = { input_tokens: 4000, output_tokens: 500, cache_read_input_tokens: 70000, cache_creation_input_tokens: 10000, ephemeral_5m_input_tokens: 10000, model: 'm' }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage }
+  })
+  on('ui.render', ($, e) => $.ui.resolve(e).Box({}))
+  await $.session.measure({ context: { tokens: 84000, window: 200000, percent: 42 }, rateLimits: [], cost: { usd: 1.234 }, changed: ['context'] })
+  await mainStep($)
+  await clock.advance(6 * 60_000)
+
+  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await desktop.find({ type: 'Text', text: /^~\$1\.23$/ })).toBeDefined()
+  await desktop.unmount()
+  // 45 columns is 344.25 px. 20 characters (ctx 14, cost 6) cost 192, three inner gaps 15, one outer 16: 121.25 left.
+  expect(await barWidths($, 45)).toEqual([121])
+})
+
+test('a window on the second row takes no room from the first row\'s bars', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on)
+  await $.session.measure({
+    context: { tokens: 84000, window: 200000, percent: 42 },
+    rateLimits: [
+      { kind: 'seven_day', percentUsed: 21, resetsAt: '2026-10-08T21:00:00Z' },
+      { kind: 'spend_limit', percentUsed: 37, resetsAt: '2026-10-26T00:00:00Z' },
+    ],
+    changed: ['context', 'rateLimits'],
+  })
+  // As on an account with ctx and wk alone: 156.7 px left of 535.5, 78.35 for each bar.
+  expect(await barWidths($, 70)).toEqual([78, 78, 78])
 })

@@ -184,12 +184,20 @@ reds one is a change in behaviour, not a test to update.
   idle time since, an old reading forecasts a slowdown other sessions may not
   have had. The toast is untouched: a measure always carries its own reading.
 
-Two more have no test yet:
-
 - **Step aside for a survey.** `e.props.hasSurvey` returns `below` untouched.
 - **Write the headline before the breakdown.** `session.measure` writes the
   figures from the event first, then fetches the breakdown and writes again, so
   a failed breakdown leaves `ctx`, the windows and the cost current.
+  `session.compact` does the same with `tokensAfter`.
+
+Two more have no test, because the harness cannot see them:
+
+- **Let a step with no usage, and a message before the first reading, pass.**
+  `turn.step` returns early on `usage: null` and `prompt.submit` leaves a `null`
+  atom alone. A hook that throws there is skipped and the event goes on, so the
+  drawing and the result are the same with or without the guard.
+- **Date a reset past a calendar week, not past 168 hours.** The two part only
+  when the clocks change within that week, and a test cannot set its time zone.
 
 ## Colours
 
