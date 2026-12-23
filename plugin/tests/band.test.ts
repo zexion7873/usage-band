@@ -1937,6 +1937,22 @@ test('a stretch is quiet from ten minutes on, and for 5h up to a full hour', asy
   expect(await messageAfter(60 * 60_000, 49, 16)).toEqual([])
 })
 
+test("a subagent's response does not end a quiet stretch", async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const { live, measure } = liveEngine(on)
+  await measure($, 40)
+  await clock.advance(20 * 60_000)
+  const stream = $.turn.step({ turnId: 't', index: 0, model: 'm', messageCount: 3, agentId: 'sub' })
+  for await (const _ of stream);
+
+  // Other sessions took wk from 40 to 47 before this message; its own response then adds one point.
+  await submit($, 'go', 'composer')
+  live.wk = 47
+  await mainStep($)
+  await measure($, 48)
+  expect(await steps($)).toEqual(['+1%', '+1%'])
+})
+
 test('after a quiet stretch the old step goes with the first response, which alone reads the usage', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const { live, measure } = liveEngine(on)
