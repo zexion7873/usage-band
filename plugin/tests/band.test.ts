@@ -1840,6 +1840,16 @@ const measureBoth = ($: Engine, fiveHour: [number, string], wk: [number, string]
     changed: ['rateLimits'],
   })
 
+test('a window on course to last exactly until its reset does not run out before it', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on)
+  const toasts = catchToasts(on)
+  // 5h: half used with half of it, 2h30m, gone. wk: a quarter used with a quarter of it, 42 of 168 hours, gone.
+  await measureBoth($, [50, '2026-10-06T02:30:00Z'], [25, '2026-10-11T06:00:00Z'])
+  expect(toasts).toEqual([])
+  expect(await fiveHourCard($)).toMatch(/^5h: 50% used · time passed: 50% · reset: \d\d:\d\d · at reset: ~100%$/)
+})
+
 test('a window already at its limit has no run-out left to forecast or to warn about', async ($, on) => {
   mock.clock(on, { now: NOW })
   engine(on)

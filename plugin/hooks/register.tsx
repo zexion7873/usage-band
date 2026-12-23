@@ -92,7 +92,7 @@ const projection = (limit: SessionRateLimit, now: number) => {
 const forecast = (limit: SessionRateLimit, now: number) => {
   const p = projection(limit, now)
   if (p === undefined) return undefined
-  return p.atReset < 100 ? line('at reset', `~${Math.round(p.atReset)}%`) : line('runs out', `in ~${duration(p.runsOutIn)}`, true)
+  return p.atReset <= 100 ? line('at reset', `~${Math.round(p.atReset)}%`) : line('runs out', `in ~${duration(p.runsOutIn)}`, true)
 }
 
 // A longer gap between rises ends a burst: under load 5h moves a point every few minutes, wk and spend far slower.
@@ -263,7 +263,7 @@ export const register: Register = on => {
     for (const limit of e.rateLimits) {
       const p = projection(limit, now)
       const key = `${limit.kind}@${limit.resetsAt}`
-      if (p === undefined || p.atReset < 100) continue
+      if (p === undefined || p.atReset <= 100) continue
       // update() retries on a version miss, so the call that lands decides: a check before it lets two measures both toast.
       let fresh = false
       await update($, warned, w => ((fresh = !w.includes(key)) ? [...w, key] : w))
