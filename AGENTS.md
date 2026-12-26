@@ -73,16 +73,25 @@ reds one is a change in behaviour, not a test to update.
   46k where that response then reported 74k (2026-11-27). The card's
   `new number` line is plain, as on a window with no reading: a grey square
   there would read as one more category.
-- **Measure `ctx` against the model's window, colour it by auto-compact.**
-  The denominator is `context.window`, so the red tick at the breakdown's
-  `autoCompactThreshold` sits where compaction fires; divided by the
-  compaction window (`rawMaxTokens`), as `/context` and the desktop panel do,
-  the tick sat at ~97% whatever the setting. The colour is the fill's share of
-  that threshold, not of the window: 358k of a 1M model compacting at 367k
-  reads 36% and red, where a share of the window alone stayed calm (seen
-  2026-12-17). No threshold (auto-compact off), the colour follows the
-  percent. So `context.percent` goes unused and both are worked out while
-  drawing. A `session.measure` that leaves the context alone fetches no
+- **Count `ctx` down to auto-compact; put no percent and no total beside it.**
+  The figure is `compact in N`, N being the breakdown's `autoCompactThreshold`
+  less the tokens in context, and the bar is full at the threshold. Both shares
+  tried before it were misread: of the compaction window (`rawMaxTokens`, as
+  `/context` divides), the 400k passed for the model's total; of the model's
+  window, a third-full bar went red and then emptied. Amber for the last 15% of
+  the way or the last 40k, whichever is less, and never red: a compaction ends
+  nothing. 40k is notice enough: before 17 compactions at 367k the last reading
+  stood 0 to 19k short, and past 150k in context 3 of 18,618 responses added
+  more than 40k (measured 2026-12-26). Idle compaction (`idleCompaction`, from
+  200k after about an hour) comes early and the band does not mark it; the
+  README says so. The threshold is capped at `context.window`, since after a
+  switch to a smaller model it can still be the larger one's.
+- **Give `ctx` its share of the model's window when there is no threshold.**
+  `36% 358k/1M`, coloured at 60% and 85%: there the window's end is a real
+  limit. A slash on the row therefore always means the model's total. A breakdown
+  without a threshold means auto-compact is off, and the card says so; no
+  breakdown means unknown, and the card says nothing. `context.percent` goes
+  unused. A `session.measure` that leaves the context alone fetches no
   breakdown and must carry the last `detail` across.
 - **Move `ctx` inside a turn.** `session.measure` fires when a turn ends, not
   per response, so `turn.step` writes each main-thread response's input tokens, and
@@ -99,10 +108,11 @@ reds one is a change in behaviour, not a test to update.
 - **Drop the terminal line's figures by urgency, not from the right.** The line
   is sized to `e.props.bodyColumns` (an 80-column terminal leaves the band 75),
   and what does not fit goes in `DROP`'s order, a whole kind at a time; every
-  meter's percent stays. Cut from the right alone, an 80-column line with a step
+  meter's own figure stays, `ctx`'s countdown whole. `ctxDetail` drops something
+  only with auto-compact off. Cut from the right alone, an 80-column line with a step
   on each window lost the cost, and a 60-column one lost `cache` and `wk`'s
   countdown, while `(84k/200k)` stayed (seen 2026-11-27). `truncate-end` is what
-  is left for a terminal narrower than the percents.
+  is left for a terminal narrower than those figures.
 - **Count a window's `+N%` from your last message.** A `prompt.submit` whose
   `origin.kind` is `composer`, `bridge` or `sdk` stores each window's reading
   as its `base`, and each `session.measure` shows the rise over it. Not from the
@@ -221,8 +231,9 @@ colour. Under a card's title, lines that are always there are plain text and
 come first; a line that comes and goes (a window's forecast, speed and step) opens
 with the rest-grey square (`CONTEXT_SWATCH_REST`) and sits below them, so a
 coloured square in a card always means a rank. A category's
-own `color` key draws the terminal's palette instead. The 60% / 85% thresholds in `tone()` are quoted in `README.md`; change
-both.
+own `color` key draws the terminal's palette instead. The 60% / 85% thresholds in `tone()` and
+the 15% / 40k of `NEAR_COMPACT_PCT` / `NEAR_COMPACT_TOKENS` are quoted in
+`README.md`; change both.
 
 ## `plugin/hooks/bar.ts` stays plain
 

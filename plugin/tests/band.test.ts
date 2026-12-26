@@ -65,8 +65,7 @@ test('band shows context fill and each rate-limit window with time to reset', as
 
   const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
   const texts = (await terminal.findAll({ type: 'Text' })).map(t => t.text).join('|')
-  expect(texts).toContain('42%')
-  expect(texts).toContain('(84k/200k)')
+  expect(texts).toContain('compact in 76k')
   expect(texts).toContain('~$1.23')
   expect(texts).toContain('(3h20m)')
   expect(texts).toContain('(2d21h)')
@@ -76,7 +75,9 @@ test('band shows context fill and each rate-limit window with time to reset', as
 
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
   const alts = (await desktop.findAll({ type: 'Svg' })).map(s => s.props.alt)
-  expect(alts[0]).toBe('ctx: 42% used · auto-compact: 80% · Messages about 50k · System tools about 20k')
+  expect(alts[0]).toBe(
+    'ctx: compact in 76k · in context: 84k · auto-compact at: 160k · model window: 200k (42% used) · Messages about 50k · System tools about 20k',
+  )
   // The reset clock is the machine's local time, so only its shape is pinned.
   expect(alts[1]).toMatch(/^5h: 12% used · time passed: 33% · reset: \d\d:\d\d · at reset: ~36%$/)
   expect(alts[2]).toMatch(
@@ -89,7 +90,8 @@ test('band shows context fill and each rate-limit window with time to reset', as
   expect((await desktop.find({ type: 'Text', text: /^~36%$/ }))?.props.color).toBeUndefined()
   const [ctx, fiveHour, wk] = await desktop.findAll({ type: 'Svg' })
   expect(wk?.props.isInteractive).toBeUndefined()
-  expect(ctx?.props.source).toContain('<rect x="47" width="2" height="12" fill="#c04742"/>')
+  // 84k of the way to 160k is 53%, 32 of 60 px, and nothing is drawn after the fill: the bar's end is the compact point.
+  expect(ctx?.props.source).toContain('<rect y="2" width="32" height="8" rx="4" fill="#4177d0"/></svg>')
   expect(fiveHour?.props.source).toContain('<rect x="19" width="2" height="12" fill="#9c9c9c"/>')
   expect(await desktop.find({ type: 'Text', text: /^cache 83%$/ })).toBeDefined()
   expect(wk?.props.source).toContain('#c04742')
@@ -98,8 +100,7 @@ test('band shows context fill and each rate-limit window with time to reset', as
     '<rect x="34" width="2" height="2" fill="#9c9c9c"/><rect x="34" y="2" width="2" height="8" fill="#fff"/><rect x="34" y="10" width="2" height="2" fill="#9c9c9c"/>',
   )
   expect((await desktop.find({ type: 'Text', text: /^89%$/ }))?.props.color).toBe('error')
-  expect((await desktop.find({ type: 'Text', text: /^42%$/ }))?.props.dimColor).toBe(true)
-  expect(await desktop.find({ type: 'Text', text: /^84k\/200k$/ })).toBeDefined()
+  expect((await desktop.find({ type: 'Text', text: /^compact in 76k$/ }))?.props.dimColor).toBe(true)
   expect(await desktop.find({ type: 'Text', text: /^2d21h$/ })).toBeDefined()
   expect(await desktop.find({ type: 'Text', text: /^3h20m$/ })).toBeDefined()
   // The cost moved into cache's card: it grows without bound and pushed itself off the row, whose figures are the tabular ones.
@@ -266,7 +267,7 @@ const terminalLine = async (ui: Mounted<'terminal', 'AbovePrompt'>) =>
 test('a rate-limit window shows how far it moved since your last message, until a reading replaces it', async ($, on) => {
   mock.clock(on, { now: NOW })
   engine(on)
-  const line = (fiveHour: string) => [`ctx 42% (84k/200k) · 5h ${fiveHour} (3h20m) · wk 89% (2d21h) · cache 83%`]
+  const line = (fiveHour: string) => [`ctx compact in 76k · 5h ${fiveHour} (3h20m) · wk 89% (2d21h) · cache 83%`]
   await measureFiveHour($, 12, '2026-10-06T03:20:00Z')
   await submit($, 'go', 'composer')
   // A measure fires as the window crosses a whole point mid-turn, and again as the turn ends.
@@ -336,7 +337,7 @@ test("a window's card says how long the rest lasts at the speed of a burst, and 
   expect((await desktop.find({ type: 'Text', text: /^16%$/ }))?.props.dimColor).toBe(true)
   await desktop.unmount()
   const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await terminalLine(terminal)).toEqual(['ctx 42% (84k/200k) · 5h 16% (3h4m) · wk 89% (2d20h) · cache 83%'])
+  expect(await terminalLine(terminal)).toEqual(['ctx compact in 76k · 5h 16% (3h4m) · wk 89% (2d20h) · cache 83%'])
   await terminal.unmount()
   expect(toasts.filter(t => !t.startsWith('wk '))).toEqual([])
 
@@ -604,7 +605,7 @@ test('a window that reset since your last message shows no change from the old o
   await measureFiveHour($, 2, '2026-10-06T08:20:00Z')
 
   const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await terminalLine(terminal)).toEqual(['ctx 42% (84k/200k) · 5h 2% (4h50m) · wk 89% (2d17h) · cache 83%'])
+  expect(await terminalLine(terminal)).toEqual(['ctx compact in 76k · 5h 2% (4h50m) · wk 89% (2d17h) · cache 83%'])
   await terminal.unmount()
 })
 
@@ -675,13 +676,13 @@ test('a window kind the band has no label for reads as words, its underscores as
   })
 
   const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await terminalLine(terminal)).toEqual(['ctx 42% (84k/200k) · some new window 37% (3h20m) · cache 83%'])
+  expect(await terminalLine(terminal)).toEqual(['ctx compact in 76k · some new window 37% (3h20m) · cache 83%'])
   await terminal.unmount()
 })
 
 test('a context a rounding short of a million tokens reads 1M, not 1000k', async ($, on) => {
   mock.clock(on, { now: NOW })
-  engine(on, BREAKDOWN_1M)
+  engine(on, { ...BREAKDOWN_1M, isAutoCompactEnabled: false })
   await $.session.measure({
     context: { tokens: 999600, window: 1000000, percent: 100 },
     rateLimits: [],
@@ -693,8 +694,8 @@ test('a context a rounding short of a million tokens reads 1M, not 1000k', async
   await terminal.unmount()
 })
 
-// 36% of a 1M window reads calm while compaction at 367k is one response away: the colour follows the way to the tick.
-test('ctx measures against the model window and is coloured by how near auto-compact is', async ($, on) => {
+// A share of the model's window read 36% here, one response from compaction; a share of the compact point passed for the window.
+test('with auto-compact on ctx counts down to it, on a bar that is full when it fires', async ($, on) => {
   mock.clock(on, { now: NOW })
   engine(on, { ...BREAKDOWN, rawMaxTokens: 400000, autoCompactThreshold: 367000 })
   const context = { tokens: 358000, window: 1_000_000, percent: 36 }
@@ -707,21 +708,64 @@ test('ctx measures against the model window and is coloured by how near auto-com
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
   const svg = async () => (await desktop.findAll({ type: 'Svg' }))[0]?.props
   const figure = async (text: RegExp) => (await desktop.find({ type: 'Text', text }))?.props
-  expect((await svg())?.alt).toMatch(/^ctx: 36% used · auto-compact: 37% · /)
-  expect(await figure(/^358k\/1M$/)).toBeDefined()
-  expect((await figure(/^36%$/))?.color).toBe('error')
-  expect((await svg())?.source).toContain('rx="4" fill="#c04742"/>')
+  const near = /^ctx: compact in 9k · in context: 358k · auto-compact at: 367k · model window: 1M \(36% used\) · /
+  expect((await svg())?.alt).toMatch(near)
+  expect((await figure(/^compact in 9k$/))?.color).toBe('warning')
+  // 98% of 60 px, amber, with no tick after it.
+  expect((await svg())?.source).toContain('<rect y="2" width="59" height="8" rx="4" fill="#bf882e"/></svg>')
+  // Neither a percent nor a total on the row: either one was read as the model's.
+  const row = (await desktop.findAll({ type: 'Text' })).filter(t => t.props.tabular === true).map(t => t.text)
+  expect(row).toEqual(['compact in 9k', 'cache 83%'])
 
   // A measure that leaves the context alone fetches no breakdown, so it must keep the threshold already read.
   await $.session.measure({ context, rateLimits: [{ kind: 'five_hour', percentUsed: 12 }], changed: ['rateLimits'] })
-  expect((await svg())?.alt).toMatch(/^ctx: 36% used · auto-compact: 37% · /)
+  expect((await svg())?.alt).toMatch(near)
 
   const stream = $.turn.step({ turnId: 't', index: 0, model: 'm', messageCount: 3 })
   for await (const _ of stream);
   await stream.result
-  expect((await svg())?.alt).toMatch(/^ctx: 20% used · auto-compact: 37% · /)
-  expect((await figure(/^20%$/))?.dimColor).toBe(true)
+  expect((await svg())?.alt).toMatch(/^ctx: compact in 167k · in context: 200k · auto-compact at: 367k · model window: 1M \(20% used\) · /)
+  expect((await figure(/^compact in 167k$/))?.dimColor).toBe(true)
   await desktop.unmount()
+})
+
+// Amber from the last 15% of the way or the last 40k, whichever is less; a compaction ends nothing, so never red.
+test('the countdown to auto-compact turns amber near its end and never red', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  let compactAt = 160_000
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  on('session.usage', () => ({
+    value: {
+      startedAt: NOW,
+      context: { window: 1_000_000, breakdown: { ...BREAKDOWN_1M, autoCompactThreshold: compactAt } },
+      rateLimits: [],
+    },
+  }))
+  on('ui.render', ($, e) => $.ui.resolve(e).Box({}))
+  const drawn = async (tokens: number, at: number) => {
+    compactAt = at
+    await $.session.measure({ context: { tokens, window: 1_000_000 }, rateLimits: [], changed: ['context'] })
+    const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    const [ctx] = await desktop.findAll({ type: 'Svg' })
+    const row = (await desktop.findAll({ type: 'Text', text: /^compact / })).filter(t => t.props.tabular === true)
+    await desktop.unmount()
+    const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    const [cell] = await terminal.findAll({ type: 'Text', text: /^compact / })
+    await terminal.unmount()
+    const fill = /rx="4" fill="(#\w+)"\/><\/svg>$/.exec(String(ctx?.props.source))?.[1]
+    return [row[0]?.text, row[0]?.props.color, cell?.props.color, fill]
+  }
+  const calm = (text: string) => [text, undefined, undefined, '#4177d0']
+  const amber = (text: string) => [text, 'warning', 'warning', '#bf882e']
+
+  expect(await drawn(135_999, 160_000)).toEqual(calm('compact in 24k'))
+  expect(await drawn(136_000, 160_000)).toEqual(amber('compact in 24k'))
+  expect(await drawn(326_999, 367_000)).toEqual(calm('compact in 40k'))
+  expect(await drawn(327_000, 367_000)).toEqual(amber('compact in 40k'))
+  expect(await drawn(926_999, 967_000)).toEqual(calm('compact in 40k'))
+  expect(await drawn(366_260, 367_000)).toEqual(amber('compact in 740'))
+  expect(await drawn(367_000, 367_000)).toEqual(amber('compact due'))
+  expect(await drawn(380_000, 367_000)).toEqual(amber('compact due'))
 })
 
 test('band shows the context a compaction leaves, not the one it removed', async ($, on) => {
@@ -737,11 +781,12 @@ test('band shows the context a compaction leaves, not the one it removed', async
 
   // The 14k summary plus the 20k of System tools the next request still carries; the 50k Messages row is what it removed.
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: /^17%$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^34k\/200k$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^compact in 126k$/ })).toBeDefined()
   // The card's Messages is the summary, not the 50k removed, so it now ranks below System tools.
   const [ctx] = await ui.findAll({ type: 'Svg' })
-  expect(ctx?.props.alt).toBe('ctx: 17% used · auto-compact: 80% · System tools about 20k · Messages about 14k')
+  expect(ctx?.props.alt).toBe(
+    'ctx: compact in 126k · in context: 34k · auto-compact at: 160k · model window: 200k (17% used) · System tools about 20k · Messages about 14k',
+  )
   await ui.unmount()
 })
 
@@ -771,7 +816,7 @@ test('a breakdown with no Messages row adds nothing to what a compaction leaves'
   await $.session.compact({ trigger: 'manual', messages: [summary] })
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: /^14k\/200k$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^compact in 146k$/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -791,11 +836,10 @@ test('band follows the context through a turn, step by step', async ($, on) => {
 
   await step('sub')
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: /^42%$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^compact in 76k$/ })).toBeDefined()
 
   await step()
-  expect(await ui.find({ type: 'Text', text: /^80%$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^160k\/200k$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^compact due$/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -807,7 +851,7 @@ for (const source of ['clear', 'resume', 'fork'] as const) {
     await $.classic.SessionStart({ source })
 
     const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-    expect(await ui.find({ type: 'Text', text: /^42%$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^compact in 76k$/ })).toBeDefined()
     await ui.unmount()
   })
 }
@@ -827,7 +871,7 @@ test('a session that starts with no rate-limit reading holds 5h and wk with a da
 
   const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
   const line = (await terminal.findAll({ type: 'Text' })).filter(t => t.props.wrap !== undefined).map(t => t.text)
-  expect(line).toEqual(['ctx 42% (84k/200k) · 5h — · wk — · cache 83%'])
+  expect(line).toEqual(['ctx compact in 76k · 5h — · wk — · cache 83%'])
   await terminal.unmount()
 
   await $.session.measure({
@@ -836,7 +880,7 @@ test('a session that starts with no rate-limit reading holds 5h and wk with a da
     changed: ['context', 'rateLimits'],
   })
   const after = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await after.findAll({ type: 'Svg' })).map(s => String(s.props.alt).split(' · ')[0])).toEqual(['ctx: 42% used', '5h: 12% used'])
+  expect((await after.findAll({ type: 'Svg' })).map(s => String(s.props.alt).split(' · ')[0])).toEqual(['ctx: compact in 76k', '5h: 12% used'])
   await after.unmount()
 })
 
@@ -862,8 +906,9 @@ test('a context with no reading yet holds a dash, not 0%, until a response bring
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
   const [ctx] = await desktop.findAll({ type: 'Svg' })
   expect(ctx?.props.alt).toBe(
-    'ctx: no reading · auto-compact: 16% · new number: after next message · Messages about 50k · System tools about 20k',
+    'ctx: no reading · auto-compact at: 160k · model window: 1M · new number: after next message · Messages about 50k · System tools about 20k',
   )
+  expect(ctx?.props.source).toContain('<rect y="2" width="0" height="8" rx="4" fill="#4177d0"/></svg>')
   expect((await desktop.findAll({ type: 'Text', text: /^—$/ })).length).toBe(1)
   await desktop.unmount()
 
@@ -873,7 +918,7 @@ test('a context with no reading yet holds a dash, not 0%, until a response bring
     changed: ['context'],
   })
   const after = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await terminalLine(after)).toEqual(['ctx 7% (74k/1M) · wk 7%'])
+  expect(await terminalLine(after)).toEqual(['ctx compact in 86k · wk 7%'])
   await after.unmount()
 })
 
@@ -923,7 +968,7 @@ test('band keeps small context categories readable', async ($, on) => {
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
   const [ctx] = await desktop.findAll({ type: 'Svg' })
   expect(ctx?.props.alt).toBe(
-    'ctx: no reading · auto-compact: 16% · new number: after next message · System prompt about 5k · Messages about 412',
+    'ctx: no reading · auto-compact at: 160k · model window: 1M · new number: after next message · System prompt about 5k · Messages about 412',
   )
   await desktop.unmount()
 })
@@ -964,11 +1009,11 @@ test('desktop meter with detail reveals it in a hover card; one without draws no
   // Two cards: ctx's and cache's own. 5h has no line to show, so it draws none.
   expect(cards.map(b => b.props.position)).toEqual(['absolute', 'absolute'])
   expect(await desktop.find({ type: 'Text', text: /^ctx: no reading$/ })).toBeDefined()
-  expect(await desktop.find({ type: 'Text', text: /^auto-compact$/ })).toBeDefined()
-  expect(await desktop.find({ type: 'Text', text: /^16%$/ })).toBeDefined()
+  expect(await desktop.find({ type: 'Text', text: /^auto-compact at$/ })).toBeDefined()
+  expect(await desktop.find({ type: 'Text', text: /^160k$/ })).toBeDefined()
   const [ctx] = await desktop.findAll({ type: 'Svg' })
   expect(ctx?.props.alt).toBe(
-    'ctx: no reading · auto-compact: 16% · new number: after next message · Messages about 6k · MCP tools about 5k · System tools about 4k · Memory files about 3k · Custom agents about 2k',
+    'ctx: no reading · auto-compact at: 160k · model window: 1M · new number: after next message · Messages about 6k · MCP tools about 5k · System tools about 4k · Memory files about 3k · Custom agents about 2k',
   )
   expect(await desktop.find({ type: 'Text', text: /^Messages$/ })).toBeDefined()
   expect(await desktop.find({ type: 'Text', text: /^~6k$/ })).toBeDefined()
@@ -978,7 +1023,7 @@ test('desktop meter with detail reveals it in a hover card; one without draws no
   expect(swatches.map(s => s.props.color)).toEqual(['#3987e5', '#d95926', '#189e71', '#c98502', '#97958d'])
   // Each card's values sit in a column of their own at its right edge.
   const values = (await desktop.findAll({ type: 'Box' })).filter(b => b.props.alignItems === 'flex-end')
-  expect(values.map(b => b.text.startsWith('16%') || b.text.startsWith('70k'))).toEqual([true, true])
+  expect(values.map(b => b.text.startsWith('160k') || b.text.startsWith('70k'))).toEqual([true, true])
   await desktop.unmount()
 })
 
@@ -1064,10 +1109,10 @@ test('desktop bars grow alike into the room the figures leave', async ($, on) =>
     ],
     changed: ['context', 'rateLimits'],
   })
-  // 98 columns at 7.65 px is 749.7 px. 43 characters (ctx 14, 5h 10, wk 10, cache 9) at 9.6 px cost 412.8, nine 5 px gaps
-  // inside the blocks 45, three 16 px gaps between them 48: 243.9 px left, 81.3 for each bar.
-  expect(await barWidths($, 98)).toEqual([81, 81, 81])
-  // 77 columns is 589.05 px: 27.8 for each bar is under the floor.
+  // 98 columns at 7.65 px is 749.7 px. 46 characters (ctx 17, 5h 10, wk 10, cache 9) at 9.6 px cost 441.6, eight 5 px gaps
+  // inside the blocks 40, three 16 px gaps between them 48: 220.1 px left, 73.4 for each bar.
+  expect(await barWidths($, 98)).toEqual([73, 73, 73])
+  // 77 columns is 589.05 px: 19.8 for each bar is under the floor.
   expect(await barWidths($, 77)).toEqual([60, 60, 60])
   expect(await barWidths($)).toEqual([60, 60, 60])
 })
@@ -1076,9 +1121,9 @@ test('desktop bars grow further when the account lacks a window, up to a ceiling
   mock.clock(on, { now: NOW })
   engine(on)
   await measureWeekOnly($)
-  // 70 columns is 535.5 px. 33 characters cost 316.8, six inner gaps 30, two outer 32: 156.7 left, 78.35 for each bar.
-  expect(await barWidths($, 70)).toEqual([78, 78])
-  // 98 columns would give each 185.
+  // 70 columns is 535.5 px. 36 characters cost 345.6, five inner gaps 25, two outer 32: 132.9 left, 66.45 for each bar.
+  expect(await barWidths($, 70)).toEqual([66, 66])
+  // 98 columns would give each 173.
   expect(await barWidths($, 98)).toEqual([140, 140])
 })
 
@@ -1087,18 +1132,18 @@ test("desktop bars give way to a window's +N% step", async ($, on) => {
   engine(on, BREAKDOWN_1M)
   const measureWeek = (percentUsed: number) =>
     $.session.measure({
-      context: { tokens: 999000, window: 1_000_000, percent: 100 },
+      context: { tokens: 84000, window: 1_000_000, percent: 8 },
       rateLimits: [{ kind: 'seven_day', percentUsed, resetsAt: '2026-10-08T21:00:00Z' }],
       changed: ['context', 'rateLimits'],
     })
   await measureWeek(88)
   await submit($, 'go', 'composer')
-  // 77 columns is 589.05 px. 33 characters (ctx 14, wk 10, cache 9) cost 316.8, six inner gaps 30, two outer 32: 210.25
-  // left, 105.1 for each bar.
-  expect(await barWidths($, 77)).toEqual([105, 105])
+  // 77 columns is 589.05 px. 36 characters (ctx 17, wk 10, cache 9) cost 345.6, five inner gaps 25, two outer 32: 186.45
+  // left, 93.2 for each bar.
+  expect(await barWidths($, 77)).toEqual([93, 93])
   await measureWeek(100)
-  // `100%` `+12%` `2d21h` makes wk 15: 38 characters cost 364.8, seven inner gaps 35, two outer 32: 157.25 left, 78.6 each.
-  expect(await barWidths($, 77)).toEqual([78, 78])
+  // `100%` `+12%` `2d21h` makes wk 15: 41 characters cost 393.6, six inner gaps 30, two outer 32: 133.45 left, 66.7 each.
+  expect(await barWidths($, 77)).toEqual([66, 66])
 })
 
 test('desktop band keeps ctx, 5h, wk and cache on the first row and wraps any other window below them', async ($, on) => {
@@ -1222,20 +1267,20 @@ test('the cost shows what your last message has cost, in cache\'s card and on a 
   expect((await desktop.findAll({ type: 'Text', text: /^■ $/ })).map(s => s.props.color)).toContain('#97958d')
   await desktop.unmount()
   const apiKey = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await terminalLine(apiKey)).toEqual(['ctx 42% (84k/200k) · cache 83% · ~$1.42 +~$0.42'])
+  expect(await terminalLine(apiKey)).toEqual(['ctx compact in 76k · cache 83% · ~$1.42 +~$0.42'])
   await apiKey.unmount()
 
   // A background agent's report is no message of yours: the step keeps counting from the last one.
   await submit($, 'done', 'task-notification')
   await measure(1.5, [])
   const stillCounting = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await terminalLine(stillCounting)).toEqual(['ctx 42% (84k/200k) · cache 83% · ~$1.50 +~$0.50'])
+  expect(await terminalLine(stillCounting)).toEqual(['ctx compact in 76k · cache 83% · ~$1.50 +~$0.50'])
   await stillCounting.unmount()
 
   // On a plan the dollars are no charge: the card keeps the step, the terminal line leaves it out.
   await measure(1.5, [{ kind: 'seven_day', percentUsed: 7 }])
   const plan = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await terminalLine(plan)).toEqual(['ctx 42% (84k/200k) · wk 7% · cache 83% · ~$1.50'])
+  expect(await terminalLine(plan)).toEqual(['ctx compact in 76k · wk 7% · cache 83% · ~$1.50'])
   await plan.unmount()
 
   await submit($, 'next', 'composer')
@@ -1271,10 +1316,10 @@ test("a response from a model other than the session's names it on both surfaces
   await $.session.measure({ context: { tokens: 84000, window: 200000, percent: 42 }, rateLimits: [], changed: ['context'] })
 
   await step('claude-sonnet-5-5')
-  expect(await line()).toEqual(['ctx 42% (84k/200k) · cache 83%'])
+  expect(await line()).toEqual(['ctx compact in 76k · cache 83%'])
 
   await step('claude-haiku-5-5')
-  expect(await line()).toEqual(['haiku-5-5 · ctx 42% (84k/200k) · cache 83%'])
+  expect(await line()).toEqual(['haiku-5-5 · ctx compact in 76k · cache 83%'])
   const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect((await terminal.find({ type: 'Text', text: /^haiku-5-5$/ }))?.props.color).toBe('warning')
   // The name alone: the dot after it stays dim.
@@ -1282,12 +1327,14 @@ test("a response from a model other than the session's names it on both surfaces
   await terminal.unmount()
   // The exception the line exists to show outlasts every figure a narrow terminal drops.
   const narrow = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 20 }, surface: 'terminal' })
-  expect(await terminalLine(narrow)).toEqual(['haiku-5-5 · ctx 42%'])
+  expect(await terminalLine(narrow)).toEqual(['haiku-5-5 · ctx compact in 76k'])
   await narrow.unmount()
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect((await desktop.find({ type: 'Text', text: /^ctx$/ }))?.props.color).toBe('warning')
   const [ctx] = await desktop.findAll({ type: 'Svg' })
-  expect(ctx?.props.alt).toBe('ctx: 42% used · auto-compact: 80% · answered by: haiku-5-5 · Messages about 50k · System tools about 20k')
+  expect(ctx?.props.alt).toBe(
+    'ctx: compact in 76k · in context: 84k · auto-compact at: 160k · model window: 200k (42% used) · answered by: haiku-5-5 · Messages about 50k · System tools about 20k',
+  )
   // A plain line: a square on it would read as a third rank.
   expect((await desktop.findAll({ type: 'Text', text: /^■ $/ })).map(s => s.props.color)).toEqual(['#3987e5', '#d95926'])
   await desktop.unmount()
@@ -1295,12 +1342,12 @@ test("a response from a model other than the session's names it on both surfaces
   // A measure rebuilds the state from its event; the name rides along. A subagent on another model is no fallback.
   await $.session.measure({ context: { tokens: 84000, window: 200000, percent: 42 }, rateLimits: [], changed: ['context'] })
   await step('claude-sonnet-5-5', 'sub')
-  expect(await line()).toEqual(['haiku-5-5 · ctx 42% (84k/200k) · cache 83%'])
+  expect(await line()).toEqual(['haiku-5-5 · ctx compact in 76k · cache 83%'])
 
   // The person switches to that model: it is the session's now.
   sessionModel = 'claude-haiku-5-5'
   await step('claude-haiku-5-5')
-  expect(await line()).toEqual(['ctx 42% (84k/200k) · cache 83%'])
+  expect(await line()).toEqual(['ctx compact in 76k · cache 83%'])
   const calm = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect((await calm.find({ type: 'Text', text: /^ctx$/ }))?.props.color).toBeUndefined()
   await calm.unmount()
@@ -1425,7 +1472,7 @@ test('desktop band draws the figures on its row with digits of one width', async
 
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
   const tabular = (await desktop.findAll({ type: 'Text' })).filter(t => t.props.tabular === true).map(t => t.text)
-  expect(tabular).toEqual(['42%', '84k/200k', '12%', '3h20m', 'cache 83%'])
+  expect(tabular).toEqual(['compact in 76k', '12%', '3h20m', 'cache 83%'])
   await desktop.unmount()
 })
 
@@ -1442,15 +1489,16 @@ test('terminal band stays one line, cut at the edge rather than wrapped meter by
   const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
   const lines = (await terminal.findAll({ type: 'Text' })).filter(t => t.props.wrap !== undefined)
   expect(lines.map(t => [t.props.wrap, t.text])).toEqual([
-    ['truncate-end', 'ctx 42% (84k/200k) · 5h 12% (3h20m) · cache 83% · ~$1.23'],
+    ['truncate-end', 'ctx compact in 76k · 5h 12% (3h20m) · cache 83% · ~$1.23'],
   ])
   await terminal.unmount()
 })
 
 // Sized to the band's own columns. Cut from the right, the line lost the cost and cache while the token detail stayed.
-test('terminal line too wide for the band gives up its least urgent figures first, and every percent last', async ($, on) => {
+test('terminal line too wide for the band gives up its least urgent figures first, and every meter\'s own figure last', async ($, on) => {
   mock.clock(on, { now: NOW })
-  engine(on)
+  const breakdown = { ...BREAKDOWN }
+  engine(on, breakdown)
   const measure = (step: number) =>
     $.session.measure({
       context: { tokens: 84000, window: 200000, percent: 42 },
@@ -1472,15 +1520,21 @@ test('terminal line too wide for the band gives up its least urgent figures firs
   }
 
   // 82 cells in all: it fits a band of exactly 82.
+  expect(await at(82)).toEqual(['ctx compact in 76k · 5h 14% +2% (3h20m) · wk 91% +2% (2d21h) · cache 83% · ~$12.34'])
+  // An 80-column terminal leaves the band 75. The countdown is ctx's own figure, so it stays to the last.
+  expect(await at(75)).toEqual(['ctx compact in 76k · 5h 14% +2% (3h20m) · wk 91% +2% (2d21h) · cache 83%'])
+  expect(await at(70)).toEqual(['ctx compact in 76k · 5h 14% +2% (3h20m) · wk 91% +2% (2d21h)'])
+  expect(await at(55)).toEqual(['ctx compact in 76k · 5h 14% (3h20m) · wk 91% (2d21h)'])
+  expect(await at(45)).toEqual(['ctx compact in 76k · 5h 14% · wk 91%'])
+  // Narrower than those alone: nothing more to give up, and `truncate-end` cuts what is left.
+  expect(await at(20)).toEqual(['ctx compact in 76k · 5h 14% · wk 91%'])
+
+  // With auto-compact off ctx has a detail to give up, and it goes before the cost.
+  breakdown.isAutoCompactEnabled = false
+  await measure(2)
   expect(await at(82)).toEqual(['ctx 42% (84k/200k) · 5h 14% +2% (3h20m) · wk 91% +2% (2d21h) · cache 83% · ~$12.34'])
-  // An 80-column terminal leaves the band 75: the token detail goes, the cost stays.
   expect(await at(75)).toEqual(['ctx 42% · 5h 14% +2% (3h20m) · wk 91% +2% (2d21h) · cache 83% · ~$12.34'])
   expect(await at(70)).toEqual(['ctx 42% · 5h 14% +2% (3h20m) · wk 91% +2% (2d21h) · cache 83%'])
-  expect(await at(55)).toEqual(['ctx 42% · 5h 14% +2% (3h20m) · wk 91% +2% (2d21h)'])
-  expect(await at(45)).toEqual(['ctx 42% · 5h 14% (3h20m) · wk 91% (2d21h)'])
-  expect(await at(40)).toEqual(['ctx 42% · 5h 14% · wk 91%'])
-  // Narrower than the percents alone: nothing more to give up, and `truncate-end` cuts what is left.
-  expect(await at(20)).toEqual(['ctx 42% · 5h 14% · wk 91%'])
 })
 
 test('terminal line gives up the step on the cost before anything else', async ($, on) => {
@@ -1498,8 +1552,8 @@ test('terminal line gives up the step on the cost before anything else', async (
     return line
   }
 
-  expect(await at(47)).toEqual(['ctx 42% (84k/200k) · cache 83% · ~$1.42 +~$0.42'])
-  expect(await at(46)).toEqual(['ctx 42% (84k/200k) · cache 83% · ~$1.42'])
+  expect(await at(47)).toEqual(['ctx compact in 76k · cache 83% · ~$1.42 +~$0.42'])
+  expect(await at(46)).toEqual(['ctx compact in 76k · cache 83% · ~$1.42'])
 })
 
 test('band steps aside for a survey and keeps what is beneath', async ($, on) => {
@@ -1516,7 +1570,7 @@ test('band steps aside for a survey and keeps what is beneath', async ($, on) =>
   await measureFiveHour($, 12, '2026-10-06T03:20:00Z')
 
   for (const surface of ['terminal', 'desktop'] as const) {
-    expect((await drawn(surface, false)).some(([, text]) => text === '42%')).toBe(true)
+    expect((await drawn(surface, false)).some(([, text]) => text === 'compact in 76k')).toBe(true)
     expect(await drawn(surface, true)).toEqual(beneath[surface])
   }
 })
@@ -1630,7 +1684,7 @@ test("an automatic compaction moves ctx; one that is a subagent's, precomputed, 
   let tokensAfter: number | undefined = 14000
   on('session.compact', () => ({ messages: [SUMMARY], tokensAfter }))
   await $.session.measure({ context: { tokens: 84000, window: 200000, percent: 42 }, rateLimits: [], changed: ['context'] })
-  const before = ['ctx 42% (84k/200k) · cache 83%']
+  const before = ['ctx compact in 76k · cache 83%']
 
   await $.session.compact({ trigger: 'auto', messages: [SUMMARY], agentId: 'sub' })
   expect(await terminalText($)).toEqual(before)
@@ -1643,10 +1697,10 @@ test("an automatic compaction moves ctx; one that is a subagent's, precomputed, 
   // The 14k summary plus the 20k of System tools.
   tokensAfter = 14000
   await $.session.compact({ trigger: 'auto', messages: [SUMMARY] })
-  expect(await terminalText($)).toEqual(['ctx 17% (34k/200k) · cache 83%'])
+  expect(await terminalText($)).toEqual(['ctx compact in 126k · cache 83%'])
 })
 
-test('with auto-compact off ctx has no tick and is coloured by its percent, amber on both surfaces', async ($, on) => {
+test('with auto-compact off ctx reads its share of the model window and is coloured by it, amber on both surfaces', async ($, on) => {
   mock.clock(on, { now: NOW })
   engine(on, { ...BREAKDOWN, isAutoCompactEnabled: false })
   // 140k is 70% of the window; against the 160k threshold no longer in force it would be 88%, and red.
@@ -1658,26 +1712,52 @@ test('with auto-compact off ctx has no tick and is coloured by its percent, ambe
 
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
   const [ctx] = await desktop.findAll({ type: 'Svg' })
-  expect(ctx?.props.alt).toBe('ctx: 70% used · Messages about 50k · System tools about 20k')
-  expect(ctx?.props.source).toContain('rx="4" fill="#bf882e"/></svg>')
+  expect(ctx?.props.alt).toBe(
+    'ctx: 70% used · in context: 140k · auto-compact: off · model window: 200k · Messages about 50k · System tools about 20k',
+  )
+  expect(ctx?.props.source).toContain('<rect y="2" width="42" height="8" rx="4" fill="#bf882e"/></svg>')
   expect((await desktop.find({ type: 'Text', text: /^70%$/ }))?.props.color).toBe('warning')
+  expect(await desktop.find({ type: 'Text', text: /^140k\/200k$/ })).toBeDefined()
   await desktop.unmount()
 
   const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect((await terminal.find({ type: 'Text', text: /^70%$/ }))?.props.color).toBe('warning')
   expect((await terminal.find({ type: 'Text', text: /^12%$/ }))?.props.dimColor).toBe(true)
   await terminal.unmount()
+
+  // The window's end is a real limit, so here ctx does turn red.
+  await $.session.measure({ context: { tokens: 170000, window: 200000, percent: 85 }, rateLimits: [], changed: ['context'] })
+  const full = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await full.find({ type: 'Text', text: /^85%$/ }))?.props.color).toBe('error')
+  expect((await full.findAll({ type: 'Svg' }))[0]?.props.source).toContain('<rect y="2" width="51" height="8" rx="4" fill="#c04742"/></svg>')
+  await full.unmount()
 })
 
-test('a context past its window, or a compact point past it, reads 100%', async ($, on) => {
+// A failed breakdown says nothing about auto-compact, so neither does the card.
+test('with no breakdown ctx reads its share of the model window and its card does not say auto-compact is off', async ($, on) => {
   mock.clock(on, { now: NOW })
-  // A 1M model's threshold and fill, answered for by a fallback with a 200k window.
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  on('ui.render', ($, e) => $.ui.resolve(e).Box({}))
+  await $.session.measure({ context: { tokens: 170000, window: 200000, percent: 85 }, rateLimits: [], changed: ['context'] })
+
+  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const [ctx] = await desktop.findAll({ type: 'Svg' })
+  expect(ctx?.props.alt).toBe('ctx: 85% used · in context: 170k · model window: 200k')
+  expect(ctx?.props.source).toContain('<rect y="2" width="51" height="8" rx="4" fill="#c04742"/></svg>')
+  await desktop.unmount()
+})
+
+test("a context past its window, or a compact point past it, counts down to the window's end", async ($, on) => {
+  mock.clock(on, { now: NOW })
+  // A 1M model's threshold, still held after a switch to a 200k one.
   engine(on, { ...BREAKDOWN, autoCompactThreshold: 367000 })
   await $.session.measure({ context: { tokens: 210000, window: 200000, percent: 100 }, rateLimits: [], changed: ['context'] })
 
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
   const [ctx] = await desktop.findAll({ type: 'Svg' })
-  expect(ctx?.props.alt).toBe('ctx: 100% used · auto-compact: 100% · Messages about 50k · System tools about 20k')
+  expect(ctx?.props.alt).toBe(
+    'ctx: compact due · in context: 210k · auto-compact at: 200k · model window: 200k (100% used) · Messages about 50k · System tools about 20k',
+  )
   await desktop.unmount()
 })
 
@@ -1695,13 +1775,15 @@ test('ctx\'s card lists only what occupies the window', async ($, on) => {
 
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
   const [ctx] = await desktop.findAll({ type: 'Svg' })
-  expect(ctx?.props.alt).toBe('ctx: 42% used · auto-compact: 80% · Messages about 50k · System tools about 20k')
+  expect(ctx?.props.alt).toBe(
+    'ctx: compact in 76k · in context: 84k · auto-compact at: 160k · model window: 200k (42% used) · Messages about 50k · System tools about 20k',
+  )
   await desktop.unmount()
 })
 
 test('token counts read to the nearest thousand, and from a million to its nearest tenth', async ($, on) => {
   mock.clock(on, { now: NOW })
-  engine(on)
+  engine(on, { ...BREAKDOWN, isAutoCompactEnabled: false })
   const read = async (tokens: number, window: number) => {
     await $.session.measure({ context: { tokens, window }, rateLimits: [], changed: ['context'] })
     return terminalText($)
@@ -1739,7 +1821,7 @@ test('a countdown reads days and hours from a day up, and to the nearest minute 
     ],
     changed: ['context', 'rateLimits'],
   })
-  expect(await terminalText($)).toEqual(['ctx 42% (84k/200k) · 5h 5% (46m) · wk 5% (1d3h) · cache 83%'])
+  expect(await terminalText($)).toEqual(['ctx compact in 76k · 5h 5% (46m) · wk 5% (1d3h) · cache 83%'])
 })
 
 // Built from local fields, so the expected clock is a literal in any time zone; a machine on UTC cannot tell local from UTC.
@@ -1999,7 +2081,7 @@ test('a reading that fell shows no step, and a burst it broke no speed', async (
   }
   expect(await fiveHourCard($)).not.toContain('at this speed')
   await measureFiveHour($, 11, '2026-10-06T03:20:00Z')
-  expect(await terminalText($)).toEqual(['ctx 42% (84k/200k) · 5h 11% (3h0m) · wk 89% (2d20h) · cache 83%'])
+  expect(await terminalText($)).toEqual(['ctx compact in 76k · 5h 11% (3h0m) · wk 89% (2d20h) · cache 83%'])
 })
 
 test('a burst of exactly ten minutes has a speed, drawn above the step', async ($, on) => {
@@ -2148,6 +2230,6 @@ test('a window on the second row takes no room from the first row\'s bars', asyn
     ],
     changed: ['context', 'rateLimits'],
   })
-  // As on an account with ctx and wk alone: 156.7 px left of 535.5, 78.35 for each bar.
-  expect(await barWidths($, 70)).toEqual([78, 78, 78])
+  // As on an account with ctx and wk alone: 132.9 px left of 535.5, 66.45 for each bar.
+  expect(await barWidths($, 70)).toEqual([66, 66, 66])
 })

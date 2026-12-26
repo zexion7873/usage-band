@@ -2,7 +2,7 @@
 // The bars come from the mod's own bar(); the figures are samples, and the text around them is laid out here.
 import { writeFileSync } from 'node:fs'
 
-import { BAR, bar, COMPACT_TICK, PACE_TICK } from '../plugin/hooks/bar.ts'
+import { BAR, bar, PACE_TICK } from '../plugin/hooks/bar.ts'
 
 const out = process.argv[2] ?? new URL('../docs/band.svg', import.meta.url).pathname
 
@@ -13,9 +13,9 @@ const DIM = '#9b9993'
 const TEXT_COLOR = { hot: '#d19a3c', over: '#d9605a' } as const
 
 const meters = [
-  { label: 'ctx', percent: 42, detail: '84k/200k', marks: [{ percent: 80, color: COMPACT_TICK }] },
-  { label: '5h', percent: 67, detail: '1h48m', tone: 'hot', marks: [{ percent: 64, color: PACE_TICK }] },
-  { label: 'wk', percent: 89, detail: '2d21h', tone: 'over', marks: [{ percent: 59, color: PACE_TICK }] },
+  { label: 'ctx', percent: 53, figure: 'compact in 76k', detail: '', marks: [] },
+  { label: '5h', percent: 67, figure: '67%', detail: '1h48m', tone: 'hot', marks: [{ percent: 64, color: PACE_TICK }] },
+  { label: 'wk', percent: 89, figure: '89%', detail: '2d21h', tone: 'over', marks: [{ percent: 59, color: PACE_TICK }] },
 ] as const
 
 const PAD = 16
@@ -33,9 +33,9 @@ for (const m of meters) {
   // The hero paints its own dark band, so the light-theme tick rule would darken a tick on dark for a light-mode reader.
   const drawn = bar(m.percent, [...m.marks]).replace(/<style>.*?<\/style>/, '')
   parts.push(drawn.replace('<svg ', `<svg x="${barX}" y="${ROW_Y - BAR.tick / 2}" `))
-  const figures = `<tspan fill="${'tone' in m ? TEXT_COLOR[m.tone] : DIM}">${m.percent}%</tspan> <tspan fill="${DIM}">${m.detail}</tspan>`
+  const figures = `<tspan fill="${'tone' in m ? TEXT_COLOR[m.tone] : DIM}">${m.figure}</tspan>${m.detail && ` <tspan fill="${DIM}">${m.detail}</tspan>`}`
   parts.push(text(barX + BAR.width + GAP, figures))
-  x = barX + BAR.width + GAP + `${m.percent}% ${m.detail}`.length * CHAR + 3 * CHAR
+  x = barX + BAR.width + GAP + `${m.figure} ${m.detail}`.trimEnd().length * CHAR + 3 * CHAR
 }
 parts.push(text(x, 'cache 83%'))
 const width = x + 'cache 83%'.length * CHAR + PAD

@@ -3,7 +3,7 @@
 // GitHub has no API for the social preview: the PNG is uploaded by hand at Settings → General → Social preview.
 import { readFileSync } from 'node:fs'
 
-import { BAR, bar, COMPACT_TICK, PACE_TICK } from '../plugin/hooks/bar.ts'
+import { BAR, bar, PACE_TICK } from '../plugin/hooks/bar.ts'
 
 const plugin = JSON.parse(readFileSync(new URL('../plugin/.claude-plugin/plugin.json', import.meta.url), 'utf8'))
 const [tagline, accent] = (plugin.description as string).split(': ')
@@ -18,13 +18,13 @@ const SCALE = 4
 const TEXT_COLOR = { hot: '#d19a3c', over: '#d9605a' } as const
 
 const meters = [
-  { label: 'ctx', percent: 42, marks: [{ percent: 80, color: COMPACT_TICK }] },
-  { label: '5h', percent: 67, tone: 'hot', marks: [{ percent: 64, color: PACE_TICK }] },
-  { label: 'wk', percent: 89, tone: 'over', marks: [{ percent: 59, color: PACE_TICK }] },
+  { label: 'ctx', percent: 53, figure: 'compact in 76k', marks: [] },
+  { label: '5h', percent: 67, figure: '67%', tone: 'hot', marks: [{ percent: 64, color: PACE_TICK }] },
+  { label: 'wk', percent: 89, figure: '89%', tone: 'over', marks: [{ percent: 59, color: PACE_TICK }] },
 ] as const
 
-const LABEL_X = 712
-const BAR_X = 792
+const LABEL_X = 676
+const BAR_X = 748
 const PCT_X = BAR_X + BAR.width * SCALE + 20
 const rows = meters.map((m, i) => {
   const y = 210 + i * 96
@@ -32,7 +32,7 @@ const rows = meters.map((m, i) => {
   return [
     `<text x="${LABEL_X}" y="${y + 11}" font-size="32" fill="#9ba3b0">${m.label}</text>`,
     `<g transform="translate(${BAR_X} ${y - (BAR.tick * SCALE) / 2}) scale(${SCALE})">${bar(m.percent, [...m.marks])}</g>`,
-    `<text x="${PCT_X}" y="${y + 11}" font-size="32" font-weight="700" fill="${fill}">${m.percent}%</text>`,
+    `<text x="${PCT_X}" y="${y + 11}" font-size="28" font-weight="700" fill="${fill}">${m.figure}</text>`,
   ].join('\n')
 })
 
@@ -43,6 +43,6 @@ process.stdout.write(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" heigh
 <text x="96" y="392" font-size="30" font-weight="700" fill="${ACCENT}">${accent}</text>
 <text x="96" y="446" font-size="23" fill="#7d8592">Desktop and terminal. No network, no model calls.</text>
 ${rows.join('\n')}
-<rect x="${LABEL_X - 8}" y="472" width="${PCT_X + 92 - LABEL_X}" height="6" fill="${ACCENT}"/>
+<rect x="${LABEL_X - 8}" y="472" width="${PCT_X + 212 - LABEL_X}" height="6" fill="${ACCENT}"/>
 </svg>
 `)

@@ -4,7 +4,7 @@
 
 [![CI: check](https://github.com/zexion7873/usage-band/actions/workflows/check.yml/badge.svg)](https://github.com/zexion7873/usage-band/actions/workflows/check.yml)
 
-<img src="docs/band.svg" width="615" title="Drawn by the mod's own bar() from sample figures — not a screenshot." alt="The usage band, drawn by the mod's own bar() from sample figures rather than a screenshot: ctx at 42% with 84k of 200k tokens and a red tick at the 80% auto-compact point, 5h at 67% in amber with 1h48m to reset and its pace tick at 64% drawn white where the fill covers it, wk at 89% in red with 2d21h to reset and its pace tick at 59% likewise white, then cache 83%.">
+<img src="docs/band.svg" width="629" title="Drawn by the mod's own bar() from sample figures — not a screenshot." alt="The usage band, drawn by the mod's own bar() from sample figures rather than a screenshot: ctx just over half full in blue and reading compact in 76k, 5h at 67% in amber with 1h48m to reset and its pace tick at 64% drawn white where the fill covers it, wk at 89% in red with 2d21h to reset and its pace tick at 59% likewise white, then cache 83%.">
 
 **Context fill and every rate-limit window Claude Code reports, always on, right
 above the Claude Code prompt — in the desktop app's Code tab as well as the
@@ -57,13 +57,23 @@ tab cannot run `/plugin` itself, so install from a terminal once.
 
 |   | Item | Meaning |
 |:-:|------|---------|
-| 🧠 | **`ctx`** | Context window fill against the model's whole window, `tokens/window` beside it. A red tick marks where auto-compact triggers, white where the fill has passed it, and the colour tells how far along the way to that tick the fill is: a 1M model set to compact within 400k reads `36% 358k/1M`, in red. `/context` and the desktop's own context panel divide by the compaction window instead, so their percent runs higher. |
+| 🧠 | **`ctx`** | How many tokens are left before auto-compact: `compact in 283k`. The bar is full at the compact point (`compact due` from there on) and drops back after a compaction. With auto-compact off, it is the share of the model's window instead: `36% 358k/1M`. |
 | ⏱️ | **`5h`**, **`wk`** | Each rate-limit window: percent used and time until it resets. A grey tick marks the share of the window already elapsed, white where the fill has passed it — a fill past the tick is burning faster than an even pace. Once a window has moved since your last message, `+N%` beside its percent says how far, and the window's card on the desktop repeats it. The windows are the account's, so every session on it counts toward that step, not only this one — except after 10 minutes or more with no response in this session's main thread (up to an hour for `5h`), or after a `/clear`, `/resume` or `/branch`, when the step counts from your message's first response, leaving out what was spent before you wrote. |
 | 💳 | **`spend`** | The spend limit, when the account has one. |
 | ♻️ | **`cache N%`** | Cache reads as a share of all input tokens in the last response. |
 | 💵 | **`~$N.NN`** | Session cost at API token prices: an estimate Claude Code prices locally, hence the `~`, and it can run over or under the bill. On a subscription the plan counts requests against the `5h` / `wk` limits or bills them as usage credits — fast mode does even with plan usage left — and only the credits are charged on top of the plan. On the desktop it is in the card that opens over `cache`, so the meters keep one row however large it grows. |
 
-Percent turns amber at 60% and red at 85% — for `ctx`, of the way to auto-compact.
+Percent turns amber at 60% and red at 85%. The countdown on `ctx` turns amber for
+the last 15% of the way, or the last 40k tokens where that is less, and never
+red: a compaction ends nothing.
+
+The countdown can end early. It counts what the last request sent, not the reply
+or the tool results since, so auto-compact usually fires with some tokens still
+showing, up to about 20k. Where the prompt cache lasts an hour (the default within
+a subscription's included usage), Claude Code also compacts a conversation of 200k
+tokens or more left idle for about an hour ([`idleCompaction`](https://code.claude.com/docs/en/settings-reference#idlecompaction),
+on by default), whatever the countdown says. After `/model` or `/autocompact` it
+is right again from the end of the next turn.
 
 When a `5h` or `wk` window is on course to run out before it resets, at the
 rate it has burned so far, a toast says so once per window: `5h runs out in
@@ -77,12 +87,16 @@ figures leave: longer in a wide pane, or on an account with fewer windows (a
 verified Ultra plan has no `5h`, an API key has none). Hover a bar for a card
 with its detail, which a screen reader also reads:
 
-- **`ctx`**: the compact point and the five largest context categories. Their
-  sizes are a local estimate (`~`) and can differ from `/context`, which counts
-  them exactly. Each square marks a rank the way `/context` colours its own —
-  blue, orange, green, amber, then grey — so where the two rankings differ, a
-  category's colour differs too. In every card, a line that comes and goes
-  opens with a grey square, so a coloured one always marks a rank.
+- **`ctx`**: the tokens in context, the compact point, the model's window and
+  the share of it in use, then the five largest context categories. `/context`
+  and the desktop's own context panel divide by the compaction window instead,
+  so their percent is higher where that is smaller than the model's (400k by
+  default on current 1M models, from Claude Code 2.1.334). The categories' sizes
+  are a local estimate (`~`) and can differ from `/context`, which counts them
+  exactly. Each square marks a rank the way `/context` colours its own — blue,
+  orange, green, amber, then grey — so where the two rankings differ, a
+  category's colour differs too. In every card, a line that comes and goes opens
+  with a grey square, so a coloured one always marks a rank.
 - **A rate-limit window**: how much of the window has elapsed and the local
   time it resets (its date, when that is more than a week away); then, when
   they apply, where it ends up if the rest of it burns at the rate so far — in
@@ -103,7 +117,7 @@ with its detail, which a screen reader also reads:
 The terminal draws the headline figures as one line of text:
 
 ```text
-ctx 42% (84k/200k) · 5h 67% (1h48m) · wk 89% (2d21h) · cache 83% · ~$1.23
+ctx compact in 76k · 5h 67% (1h48m) · wk 89% (2d21h) · cache 83% · ~$1.23
 ```
 
 On an account with no `5h` or `wk` window (an API key, a gateway), where the
@@ -111,16 +125,16 @@ dollars are what is charged, the cost is followed by what your last message has
 added to it: `~$1.23 +~$0.42`.
 
 In a terminal too narrow for all of it, the line stays one line and gives up
-its least urgent figures first: the step on the cost, the token detail beside
-`ctx`, the cost, `cache`, the `+N%` steps, then the reset countdowns. Every
-meter's percent stays; only a terminal narrower than those ends the line in
-`…`.
+its least urgent figures first: the step on the cost, the `(358k/1M)` beside
+`ctx` when auto-compact is off, the cost, `cache`, the `+N%` steps, then the
+reset countdowns. The countdown on `ctx` and every percent stay; only a terminal
+narrower than those ends the line in `…`.
 
 When Claude Code answers with a model other than the session's — a fallback —
 the band names it for as long as that lasts: the terminal line begins with the
-model's name in amber (`haiku-5-5 · ctx 42% …`), and on the desktop the `ctx`
+model's name in amber (`haiku-5-5 · ctx compact in 76k …`), and on the desktop the `ctx`
 label turns amber and its card says `answered by: haiku-5-5`. The windows burn
-at a different rate then, and `ctx` measures that model's window. A model you
+at a different rate then; `ctx` still counts to the session model's compact point. A model you
 switch to with `/model` is the session's own and is not marked.
 
 Reset countdowns and pace ticks keep moving while the session sits idle — the
@@ -136,8 +150,8 @@ a reading nobody took.
 
 ### 🎯 Use cases
 
-- **Compact on your terms.** Before starting a long task, compare the desktop
-  `ctx` fill with its red tick. Close to the tick, run `/compact` or start a fresh
+- **Compact on your terms.** Before starting a long task, read the countdown on
+  `ctx`. If the task needs more than is left, run `/compact` or start a fresh
   session now, instead of having auto-compact fire halfway through the work.
 - **Pace a rate-limit window.** On the desktop, when the `5h` fill runs past its tick, you
   are spending faster than an even pace and will hit the limit before it
