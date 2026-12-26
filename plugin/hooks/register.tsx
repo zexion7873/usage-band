@@ -127,10 +127,6 @@ const pace = (limit: SessionRateLimit, now: number) => {
 const tokens = (n: number) =>
   n >= 999_500 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`
 
-// Amber once this little is left, whichever is less. Compactions fire up to 19k early, and a response adding 40k is rare (2026-12-26).
-const NEAR_COMPACT_PCT = 15
-const NEAR_COMPACT_TOKENS = 40_000
-
 const detailOf = (breakdown: SessionContextBreakdown | undefined): UsageBandDetail | undefined => {
   if (breakdown === undefined) return undefined
   const api = breakdown.apiUsage
@@ -138,6 +134,7 @@ const detailOf = (breakdown: SessionContextBreakdown | undefined): UsageBandDeta
   const input = api === null ? 0 : read + api.input_tokens + api.cache_creation_input_tokens
   return {
     compactAt: breakdown.isAutoCompactEnabled ? breakdown.autoCompactThreshold : undefined,
+    compactWindow: breakdown.isAutoCompactEnabled ? breakdown.rawMaxTokens : undefined,
     cacheHitPercent: input > 0 ? Math.round((read / input) * 100) : undefined,
     // The three counts that percent is made of, for cache's own card.
     ...(api === null ? {} : { cacheTokens: { read, written: api.cache_creation_input_tokens, fresh: api.input_tokens } }),
@@ -346,15 +343,12 @@ export const register: Register = on => {
     const detail = current.detail
     const inContext = current.contextTokens
     const ctxWindow = current.contextWindow
-    const ctxPercent = inContext === undefined ? undefined : Math.round(clampPct((100 * inContext) / ctxWindow))
+    const shareOf = (window: number) => (inContext === undefined ? undefined : Math.round(clampPct((100 * inContext) / window)))
+    const ctxPercent = shareOf(ctxWindow)
     // Capped: after a switch to a smaller model the threshold can still be the larger one's.
     const compactAt = detail?.compactAt === undefined ? undefined : Math.min(detail.compactAt, ctxWindow)
     // With auto-compact on, ctx counts down to it: a percent or a total on the row was read as the model's, whichever it was of.
     const compactLeft = inContext === undefined || compactAt === undefined ? undefined : compactAt - inContext
-    const isNearCompact =
-      compactAt !== undefined &&
-      compactLeft !== undefined &&
-      compactLeft <= Math.min((compactAt * NEAR_COMPACT_PCT) / 100, NEAR_COMPACT_TOKENS)
     const countdown = compactLeft === undefined ? undefined : compactLeft > 0 ? `compact in ${tokens(compactLeft)}` : 'compact due'
     // Named only while it lasts: both surfaces show the session's model elsewhere, and the row has no room to repeat it.
     const fallback = current.fallbackModel?.replace(/^claude-/, '')
@@ -365,8 +359,8 @@ export const register: Register = on => {
         // No response yet in this window (a new session, /clear): the prompt and tools already fill it, so 0% is a reading nobody took.
         title: ctxPercent === undefined ? 'ctx: no reading' : `ctx: ${countdown ?? `${ctxPercent}% used`}`,
         percent: inContext === undefined || compactAt === undefined ? (ctxPercent ?? 0) : (100 * inContext) / compactAt,
-        // A compaction ends nothing, so it never reads red; with auto-compact off the window's end does.
-        tone: countdown === undefined ? tone(ctxPercent ?? 0) : isNearCompact ? 'hot' : 'calm',
+        // Of the compaction window, as the desktop's own ring: the two change colour together. Capped as compactAt is.
+        tone: tone(shareOf(Math.min(detail?.compactWindow ?? ctxWindow, ctxWindow)) ?? 0),
         figure: countdown ?? (ctxPercent === undefined ? '—' : `${ctxPercent}%`),
         detail: countdown !== undefined || inContext === undefined ? '' : `${tokens(inContext)}/${tokens(ctxWindow)}`,
         moved: '',

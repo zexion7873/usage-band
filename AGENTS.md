@@ -78,21 +78,24 @@ reds one is a change in behaviour, not a test to update.
   less the tokens in context, and the bar is full at the threshold. Both shares
   tried before it were misread: of the compaction window (`rawMaxTokens`, as
   `/context` divides), the 400k passed for the model's total; of the model's
-  window, a third-full bar went red and then emptied. Amber for the last 15% of
-  the way or the last 40k, whichever is less, and never red: a compaction ends
-  nothing. 40k is notice enough: before 17 compactions at 367k the last reading
-  stood 0 to 19k short, and past 150k in context 3 of 18,618 responses added
-  more than 40k (measured 2026-12-26). Idle compaction (`idleCompaction`, from
-  200k after about an hour) comes early and the band does not mark it; the
-  README says so. The threshold is capped at `context.window`, since after a
-  switch to a smaller model it can still be the larger one's.
+  window, a third-full bar went red and then emptied. Its colour is `tone()` of
+  the tokens over `rawMaxTokens`, rounded, which is how the desktop's own
+  context ring is coloured, so the two change together. The fill and the colour
+  have different denominators on purpose. Red is brief: before 18 compactions at
+  367k of a 400k window it showed for the last 0 to 8 responses, amber or red
+  for the last 6 to 38 (measured 2026-12-26). The ring's one other rule is not
+  copied: it also turns amber on a cold cache past a token floor. Idle
+  compaction (`idleCompaction`, from 200k after about an hour) comes early and
+  the band does not mark it; the README says so. Threshold and compaction window
+  are capped at `context.window`, since after a switch to a smaller model they
+  can still be the larger one's.
 - **Give `ctx` its share of the model's window when there is no threshold.**
-  `36% 358k/1M`, coloured at 60% and 85%: there the window's end is a real
-  limit. A slash on the row therefore always means the model's total. A breakdown
+  `36% 358k/1M`, coloured by that share: there the window's end is a real limit.
+  A slash on the row therefore always means the model's total. A breakdown
   without a threshold means auto-compact is off, and the card says so; no
   breakdown means unknown, and the card says nothing. `context.percent` goes
-  unused. A `session.measure` that leaves the context alone fetches no
-  breakdown and must carry the last `detail` across.
+  unused. A `session.measure` that leaves the context alone fetches no breakdown
+  and must carry the last `detail` across.
 - **Move `ctx` inside a turn.** `session.measure` fires when a turn ends, not
   per response, so `turn.step` writes each main-thread response's input tokens, and
   `session.compact` writes the result's `tokensAfter` — after a compaction
@@ -231,9 +234,12 @@ colour. Under a card's title, lines that are always there are plain text and
 come first; a line that comes and goes (a window's forecast, speed and step) opens
 with the rest-grey square (`CONTEXT_SWATCH_REST`) and sits below them, so a
 coloured square in a card always means a rank. A category's
-own `color` key draws the terminal's palette instead. The 60% / 85% thresholds in `tone()` and
-the 15% / 40k of `NEAR_COMPACT_PCT` / `NEAR_COMPACT_TOKENS` are quoted in
-`README.md`; change both.
+own `color` key draws the terminal's palette instead. The 75% / 90% steps in `tone()` are
+the desktop app's: its frontend bundle (`ion-dist.asar`) holds them as
+`{warning:75,critical:90}`, read in app 20.3155.1. For `5h` and `wk` the app
+takes the colour the server sends with each window, which a mod is not given, so
+there the two can differ. `README.md` quotes them;
+change both.
 
 ## `plugin/hooks/bar.ts` stays plain
 

@@ -4,7 +4,7 @@
 
 [![CI: check](https://github.com/zexion7873/usage-band/actions/workflows/check.yml/badge.svg)](https://github.com/zexion7873/usage-band/actions/workflows/check.yml)
 
-<img src="docs/band.svg" width="629" title="Drawn by the mod's own bar() from sample figures — not a screenshot." alt="The usage band, drawn by the mod's own bar() from sample figures rather than a screenshot: ctx just over half full in blue and reading compact in 76k, 5h at 67% in amber with 1h48m to reset and its pace tick at 64% drawn white where the fill covers it, wk at 89% in red with 2d21h to reset and its pace tick at 59% likewise white, then cache 83%.">
+<img src="docs/band.svg" width="629" title="Drawn by the mod's own bar() from sample figures — not a screenshot." alt="The usage band, drawn by the mod's own bar() from sample figures rather than a screenshot: ctx just over half full in blue and reading compact in 76k, 5h at 78% in amber with 1h48m to reset and its pace tick at 64% drawn white where the fill covers it, wk at 92% in red with 2d21h to reset and its pace tick at 59% likewise white, then cache 83%.">
 
 **Context fill and every rate-limit window Claude Code reports, always on, right
 above the Claude Code prompt — in the desktop app's Code tab as well as the
@@ -63,9 +63,11 @@ tab cannot run `/plugin` itself, so install from a terminal once.
 | ♻️ | **`cache N%`** | Cache reads as a share of all input tokens in the last response. |
 | 💵 | **`~$N.NN`** | Session cost at API token prices: an estimate Claude Code prices locally, hence the `~`, and it can run over or under the bill. On a subscription the plan counts requests against the `5h` / `wk` limits or bills them as usage credits — fast mode does even with plan usage left — and only the credits are charged on top of the plan. On the desktop it is in the card that opens over `cache`, so the meters keep one row however large it grows. |
 
-Percent turns amber at 60% and red at 85%. The countdown on `ctx` turns amber for
-the last 15% of the way, or the last 40k tokens where that is less, and never
-red: a compaction ends nothing.
+Meters turn amber at 75% and red at 90%, the steps the desktop app uses for its own
+usage ring. While `ctx` counts down, its colour follows the share of the
+compaction window in use, as that ring's does: with the default 400k window on a
+1M model, amber from about 300k in context and red from about 360k, just short of
+the compaction at 367k.
 
 The countdown can end early. It counts what the last request sent, not the reply
 or the tool results since, so auto-compact usually fires with some tokens still

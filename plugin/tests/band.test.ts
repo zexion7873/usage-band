@@ -70,7 +70,7 @@ test('band shows context fill and each rate-limit window with time to reset', as
   expect(texts).toContain('(3h20m)')
   expect(texts).toContain('(2d21h)')
   expect(texts).toContain('cache 83%')
-  expect((await terminal.find({ type: 'Text', text: /^89%$/ }))?.props.color).toBe('error')
+  expect((await terminal.find({ type: 'Text', text: /^89%$/ }))?.props.color).toBe('warning')
   await terminal.unmount()
 
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
@@ -94,12 +94,12 @@ test('band shows context fill and each rate-limit window with time to reset', as
   expect(ctx?.props.source).toContain('<rect y="2" width="32" height="8" rx="4" fill="#4177d0"/></svg>')
   expect(fiveHour?.props.source).toContain('<rect x="19" width="2" height="12" fill="#9c9c9c"/>')
   expect(await desktop.find({ type: 'Text', text: /^cache 83%$/ })).toBeDefined()
-  expect(wk?.props.source).toContain('#c04742')
+  expect(wk?.props.source).toContain('#bf882e')
   // wk's 59% pace tick sits inside its 89% fill: white across the fill, grey stubs above and below.
   expect(wk?.props.source).toContain(
     '<rect x="34" width="2" height="2" fill="#9c9c9c"/><rect x="34" y="2" width="2" height="8" fill="#fff"/><rect x="34" y="10" width="2" height="2" fill="#9c9c9c"/>',
   )
-  expect((await desktop.find({ type: 'Text', text: /^89%$/ }))?.props.color).toBe('error')
+  expect((await desktop.find({ type: 'Text', text: /^89%$/ }))?.props.color).toBe('warning')
   expect((await desktop.find({ type: 'Text', text: /^compact in 76k$/ }))?.props.dimColor).toBe(true)
   expect(await desktop.find({ type: 'Text', text: /^2d21h$/ })).toBeDefined()
   expect(await desktop.find({ type: 'Text', text: /^3h20m$/ })).toBeDefined()
@@ -139,8 +139,8 @@ test('a full window, or one past its limit, draws its fill and its tick inside t
   expect(bar(120, [])).toContain('<rect y="2" width="60" height="8" rx="4" fill="#c04742"/>')
 })
 
-test('a bar is blue under 60%, amber from 60% and red from 85%', async () => {
-  for (const [percent, color] of [[59, '#4177d0'], [60, '#bf882e'], [84, '#bf882e'], [85, '#c04742']] as const) {
+test('a bar is blue under 75%, amber from 75% and red from 90%', async () => {
+  for (const [percent, color] of [[74, '#4177d0'], [75, '#bf882e'], [89, '#bf882e'], [90, '#c04742']] as const) {
     expect(bar(percent, [])).toContain(`rx="4" fill="${color}"/>`)
   }
 })
@@ -710,9 +710,9 @@ test('with auto-compact on ctx counts down to it, on a bar that is full when it 
   const figure = async (text: RegExp) => (await desktop.find({ type: 'Text', text }))?.props
   const near = /^ctx: compact in 9k · in context: 358k · auto-compact at: 367k · model window: 1M \(36% used\) · /
   expect((await svg())?.alt).toMatch(near)
-  expect((await figure(/^compact in 9k$/))?.color).toBe('warning')
-  // 98% of 60 px, amber, with no tick after it.
-  expect((await svg())?.source).toContain('<rect y="2" width="59" height="8" rx="4" fill="#bf882e"/></svg>')
+  expect((await figure(/^compact in 9k$/))?.color).toBe('error')
+  // 98% of 60 px, red, with no tick after it.
+  expect((await svg())?.source).toContain('<rect y="2" width="59" height="8" rx="4" fill="#c04742"/></svg>')
   // Neither a percent nor a total on the row: either one was read as the model's.
   const row = (await desktop.findAll({ type: 'Text' })).filter(t => t.props.tabular === true).map(t => t.text)
   expect(row).toEqual(['compact in 9k', 'cache 83%'])
@@ -729,22 +729,16 @@ test('with auto-compact on ctx counts down to it, on a bar that is full when it 
   await desktop.unmount()
 })
 
-// Amber from the last 15% of the way or the last 40k, whichever is less; a compaction ends nothing, so never red.
-test('the countdown to auto-compact turns amber near its end and never red', async ($, on) => {
+// The desktop's own context ring divides by the compaction window and turns at 75% and 90%, rounded.
+test('the countdown to auto-compact is coloured by the share of the compaction window in use', async ($, on) => {
   mock.clock(on, { now: NOW })
-  let compactAt = 160_000
+  let breakdown = BREAKDOWN_1M
   on('session.measure', (_, e) => ({ changed: e.changed }))
-  on('session.usage', () => ({
-    value: {
-      startedAt: NOW,
-      context: { window: 1_000_000, breakdown: { ...BREAKDOWN_1M, autoCompactThreshold: compactAt } },
-      rateLimits: [],
-    },
-  }))
+  on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 1_000_000, breakdown }, rateLimits: [] } }))
   on('ui.render', ($, e) => $.ui.resolve(e).Box({}))
-  const drawn = async (tokens: number, at: number) => {
-    compactAt = at
-    await $.session.measure({ context: { tokens, window: 1_000_000 }, rateLimits: [], changed: ['context'] })
+  const drawn = async (tokens: number, rawMaxTokens: number, autoCompactThreshold: number, window = 1_000_000) => {
+    breakdown = { ...BREAKDOWN_1M, rawMaxTokens, autoCompactThreshold }
+    await $.session.measure({ context: { tokens, window }, rateLimits: [], changed: ['context'] })
     const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
     const [ctx] = await desktop.findAll({ type: 'Svg' })
     const row = (await desktop.findAll({ type: 'Text', text: /^compact / })).filter(t => t.props.tabular === true)
@@ -755,17 +749,20 @@ test('the countdown to auto-compact turns amber near its end and never red', asy
     const fill = /rx="4" fill="(#\w+)"\/><\/svg>$/.exec(String(ctx?.props.source))?.[1]
     return [row[0]?.text, row[0]?.props.color, cell?.props.color, fill]
   }
-  const calm = (text: string) => [text, undefined, undefined, '#4177d0']
+  const blue = (text: string) => [text, undefined, undefined, '#4177d0']
   const amber = (text: string) => [text, 'warning', 'warning', '#bf882e']
+  const red = (text: string) => [text, 'error', 'error', '#c04742']
 
-  expect(await drawn(135_999, 160_000)).toEqual(calm('compact in 24k'))
-  expect(await drawn(136_000, 160_000)).toEqual(amber('compact in 24k'))
-  expect(await drawn(326_999, 367_000)).toEqual(calm('compact in 40k'))
-  expect(await drawn(327_000, 367_000)).toEqual(amber('compact in 40k'))
-  expect(await drawn(926_999, 967_000)).toEqual(calm('compact in 40k'))
-  expect(await drawn(366_260, 367_000)).toEqual(amber('compact in 740'))
-  expect(await drawn(367_000, 367_000)).toEqual(amber('compact due'))
-  expect(await drawn(380_000, 367_000)).toEqual(amber('compact due'))
+  expect(await drawn(297_999, 400_000, 367_000)).toEqual(blue('compact in 69k'))
+  expect(await drawn(298_000, 400_000, 367_000)).toEqual(amber('compact in 69k'))
+  expect(await drawn(357_999, 400_000, 367_000)).toEqual(amber('compact in 9k'))
+  expect(await drawn(358_000, 400_000, 367_000)).toEqual(red('compact in 9k'))
+  expect(await drawn(367_000, 400_000, 367_000)).toEqual(red('compact due'))
+  expect(await drawn(745_000, 1_000_000, 967_000)).toEqual(amber('compact in 222k'))
+  // A compact point under 90% of its window is reached in amber.
+  expect(await drawn(160_000, 200_000, 160_000)).toEqual(amber('compact due'))
+  // After a switch to a smaller model the compaction window can still be the larger one's: 160k is 80% of 200k, 40% of 400k.
+  expect(await drawn(160_000, 400_000, 367_000, 200_000)).toEqual(amber('compact in 40k'))
 })
 
 test('band shows the context a compaction leaves, not the one it removed', async ($, on) => {
@@ -1703,9 +1700,9 @@ test("an automatic compaction moves ctx; one that is a subagent's, precomputed, 
 test('with auto-compact off ctx reads its share of the model window and is coloured by it, amber on both surfaces', async ($, on) => {
   mock.clock(on, { now: NOW })
   engine(on, { ...BREAKDOWN, isAutoCompactEnabled: false })
-  // 140k is 70% of the window; against the 160k threshold no longer in force it would be 88%, and red.
+  // 150k is 75% of the window; against the 160k threshold no longer in force it would be 94%, and red.
   await $.session.measure({
-    context: { tokens: 140000, window: 200000, percent: 70 },
+    context: { tokens: 150000, window: 200000, percent: 75 },
     rateLimits: [{ kind: 'five_hour', percentUsed: 12 }],
     changed: ['context', 'rateLimits'],
   })
@@ -1713,23 +1710,23 @@ test('with auto-compact off ctx reads its share of the model window and is colou
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
   const [ctx] = await desktop.findAll({ type: 'Svg' })
   expect(ctx?.props.alt).toBe(
-    'ctx: 70% used · in context: 140k · auto-compact: off · model window: 200k · Messages about 50k · System tools about 20k',
+    'ctx: 75% used · in context: 150k · auto-compact: off · model window: 200k · Messages about 50k · System tools about 20k',
   )
-  expect(ctx?.props.source).toContain('<rect y="2" width="42" height="8" rx="4" fill="#bf882e"/></svg>')
-  expect((await desktop.find({ type: 'Text', text: /^70%$/ }))?.props.color).toBe('warning')
-  expect(await desktop.find({ type: 'Text', text: /^140k\/200k$/ })).toBeDefined()
+  expect(ctx?.props.source).toContain('<rect y="2" width="45" height="8" rx="4" fill="#bf882e"/></svg>')
+  expect((await desktop.find({ type: 'Text', text: /^75%$/ }))?.props.color).toBe('warning')
+  expect(await desktop.find({ type: 'Text', text: /^150k\/200k$/ })).toBeDefined()
   await desktop.unmount()
 
   const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await terminal.find({ type: 'Text', text: /^70%$/ }))?.props.color).toBe('warning')
+  expect((await terminal.find({ type: 'Text', text: /^75%$/ }))?.props.color).toBe('warning')
   expect((await terminal.find({ type: 'Text', text: /^12%$/ }))?.props.dimColor).toBe(true)
   await terminal.unmount()
 
   // The window's end is a real limit, so here ctx does turn red.
-  await $.session.measure({ context: { tokens: 170000, window: 200000, percent: 85 }, rateLimits: [], changed: ['context'] })
+  await $.session.measure({ context: { tokens: 180000, window: 200000, percent: 90 }, rateLimits: [], changed: ['context'] })
   const full = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await full.find({ type: 'Text', text: /^85%$/ }))?.props.color).toBe('error')
-  expect((await full.findAll({ type: 'Svg' }))[0]?.props.source).toContain('<rect y="2" width="51" height="8" rx="4" fill="#c04742"/></svg>')
+  expect((await full.find({ type: 'Text', text: /^90%$/ }))?.props.color).toBe('error')
+  expect((await full.findAll({ type: 'Svg' }))[0]?.props.source).toContain('<rect y="2" width="54" height="8" rx="4" fill="#c04742"/></svg>')
   await full.unmount()
 })
 
@@ -1738,12 +1735,12 @@ test('with no breakdown ctx reads its share of the model window and its card doe
   mock.clock(on, { now: NOW })
   on('session.measure', (_, e) => ({ changed: e.changed }))
   on('ui.render', ($, e) => $.ui.resolve(e).Box({}))
-  await $.session.measure({ context: { tokens: 170000, window: 200000, percent: 85 }, rateLimits: [], changed: ['context'] })
+  await $.session.measure({ context: { tokens: 180000, window: 200000, percent: 90 }, rateLimits: [], changed: ['context'] })
 
   const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
   const [ctx] = await desktop.findAll({ type: 'Svg' })
-  expect(ctx?.props.alt).toBe('ctx: 85% used · in context: 170k · model window: 200k')
-  expect(ctx?.props.source).toContain('<rect y="2" width="51" height="8" rx="4" fill="#c04742"/></svg>')
+  expect(ctx?.props.alt).toBe('ctx: 90% used · in context: 180k · model window: 200k')
+  expect(ctx?.props.source).toContain('<rect y="2" width="54" height="8" rx="4" fill="#c04742"/></svg>')
   await desktop.unmount()
 })
 
