@@ -8,8 +8,8 @@ const BG = '#1c2230'
 
 const meters = [
   { percent: 53, marks: [] },
-  { percent: 67, marks: [{ percent: 64, color: PACE_TICK }] },
-  { percent: 89, marks: [{ percent: 59, color: PACE_TICK }] },
+  { percent: 78, marks: [{ percent: 64, color: PACE_TICK }] },
+  { percent: 92, marks: [{ percent: 59, color: PACE_TICK }] },
 ]
 
 const x = (SIZE - BAR.width * SCALE) / 2

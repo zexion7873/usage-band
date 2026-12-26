@@ -1,6 +1,7 @@
 // No 'claude-code' import here: tools/make-hero.mts runs this file under plain node.
 export type Tone = 'calm' | 'hot' | 'over'
-export const tone = (percent: number): Tone => (percent >= 85 ? 'over' : percent >= 60 ? 'hot' : 'calm')
+// The desktop app's own steps for its usage ring and bars (read from app 20.3155.1).
+export const tone = (percent: number): Tone => (percent >= 90 ? 'over' : percent >= 75 ? 'hot' : 'calm')
 
 // The bar is drawn as an image: theme keys don't reach it, so colors are literal (sampled from the app's usage panel).
 const FILL = { calm: '#4177d0', hot: '#bf882e', over: '#c04742' } as const
@@ -22,7 +23,7 @@ const tick = (percent: number, color: string, fill: number, width: number) => {
   return `<rect x="${x}" width="2" height="${stub}" fill="${color}"/><rect x="${x}" y="${stub}" width="2" height="${BAR.height}" fill="#fff"/><rect x="${x}" y="${BAR.tick - stub}" width="2" height="${stub}" fill="${color}"/>`
 }
 
-// `shade` parts the fill's colour from its length: ctx's countdown to auto-compact turns amber late, and never red.
+// `shade` parts the fill's colour from its length: ctx fills toward the compact point but is coloured by the compaction window.
 export const bar = (percent: number, marks: { percent: number; color: string }[], width = BAR.width, shade = tone(percent)) => {
   const r = BAR.height / 2
   const y = (BAR.tick - BAR.height) / 2

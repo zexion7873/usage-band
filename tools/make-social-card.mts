@@ -19,8 +19,8 @@ const TEXT_COLOR = { hot: '#d19a3c', over: '#d9605a' } as const
 
 const meters = [
   { label: 'ctx', percent: 53, figure: 'compact in 76k', marks: [] },
-  { label: '5h', percent: 67, figure: '67%', tone: 'hot', marks: [{ percent: 64, color: PACE_TICK }] },
-  { label: 'wk', percent: 89, figure: '89%', tone: 'over', marks: [{ percent: 59, color: PACE_TICK }] },
+  { label: '5h', percent: 78, figure: '78%', tone: 'hot', marks: [{ percent: 64, color: PACE_TICK }] },
+  { label: 'wk', percent: 92, figure: '92%', tone: 'over', marks: [{ percent: 59, color: PACE_TICK }] },
 ] as const
 
 const LABEL_X = 676

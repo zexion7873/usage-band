@@ -13,6 +13,7 @@ export type UsageBandPart = { name: string; tokens: number }
 
 export type UsageBandDetail = {
   compactAt?: number
+  compactWindow?: number
   cacheHitPercent?: number
   cacheTokens?: { read: number; written: number; fresh: number }
   contextParts: UsageBandPart[]
