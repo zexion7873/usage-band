@@ -1,13 +1,13 @@
 // Usage: node tools/make-icon.mts | rsvg-convert -o plugin/.claude-plugin/icon.png
 // The marketplace takes the listing icon only from the first save or submission; a later change does not reach it.
-import { BAR, bar, COMPACT_TICK, PACE_TICK } from '../plugin/hooks/bar.ts'
+import { BAR, bar, PACE_TICK } from '../plugin/hooks/bar.ts'
 
 const SIZE = 1024
 const SCALE = 9
 const BG = '#1c2230'
 
 const meters = [
-  { percent: 42, marks: [{ percent: 80, color: COMPACT_TICK }] },
+  { percent: 53, marks: [] },
   { percent: 67, marks: [{ percent: 64, color: PACE_TICK }] },
   { percent: 89, marks: [{ percent: 59, color: PACE_TICK }] },
 ]

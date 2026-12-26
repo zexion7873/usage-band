@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionContextBreakdown, SessionContextUsage, SessionCost, SessionRateLimit } from 'claude-code'
 
 import type { UsageBand, UsageBandDetail, UsageBandLimit } from '../types'
-import { BAR, bar, clampPct, COMPACT_TICK, PACE_TICK, tone } from './bar'
+import { BAR, bar, clampPct, PACE_TICK, tone } from './bar'
 
 const usage = atom({ plugin: 'usage-band', key: 'usage' } as const, null)
 // Windows already warned about, as `kind@resetsAt`: one toast per window, however often its forecast is re-read.
@@ -126,6 +126,10 @@ const pace = (limit: SessionRateLimit, now: number) => {
 // From 999,500 the thousands round up to `1000k`.
 const tokens = (n: number) =>
   n >= 999_500 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`
+
+// Amber once this little is left, whichever is less. Compactions fire up to 19k early, and a response adding 40k is rare (2026-12-26).
+const NEAR_COMPACT_PCT = 15
+const NEAR_COMPACT_TOKENS = 40_000
 
 const detailOf = (breakdown: SessionContextBreakdown | undefined): UsageBandDetail | undefined => {
   if (breakdown === undefined) return undefined
@@ -340,33 +344,37 @@ export const register: Register = on => {
     // An old reading spread over the time since would forecast a slowdown other sessions may not have had.
     const isRecent = current.readAt !== undefined && now - current.readAt < QUIET_MIN_MS
     const detail = current.detail
+    const inContext = current.contextTokens
     const ctxWindow = current.contextWindow
-    const ctxPercent =
-      current.contextTokens === undefined ? undefined : Math.round(clampPct((100 * current.contextTokens) / ctxWindow))
-    const compactAt = detail?.compactAt
-    const compactPercent = compactAt === undefined ? undefined : Math.round(clampPct((100 * compactAt) / ctxWindow))
-    // Coloured by the share of the way to auto-compact: on a 1M model compacting at 367k, 358k as 36% of the window would read calm.
-    const ctxLevel =
-      current.contextTokens === undefined || compactAt === undefined
-        ? ctxPercent
-        : Math.round(clampPct((100 * current.contextTokens) / compactAt))
+    const ctxPercent = inContext === undefined ? undefined : Math.round(clampPct((100 * inContext) / ctxWindow))
+    // Capped: after a switch to a smaller model the threshold can still be the larger one's.
+    const compactAt = detail?.compactAt === undefined ? undefined : Math.min(detail.compactAt, ctxWindow)
+    // With auto-compact on, ctx counts down to it: a percent or a total on the row was read as the model's, whichever it was of.
+    const compactLeft = inContext === undefined || compactAt === undefined ? undefined : compactAt - inContext
+    const isNearCompact =
+      compactAt !== undefined &&
+      compactLeft !== undefined &&
+      compactLeft <= Math.min((compactAt * NEAR_COMPACT_PCT) / 100, NEAR_COMPACT_TOKENS)
+    const countdown = compactLeft === undefined ? undefined : compactLeft > 0 ? `compact in ${tokens(compactLeft)}` : 'compact due'
     // Named only while it lasts: both surfaces show the session's model elsewhere, and the row has no room to repeat it.
     const fallback = current.fallbackModel?.replace(/^claude-/, '')
-    const ctxDetail =
-      current.contextTokens === undefined ? '' : `${tokens(current.contextTokens)}/${tokens(ctxWindow)}`
     const meters = [
       {
         key: 'ctx',
         label: 'ctx',
         // No response yet in this window (a new session, /clear): the prompt and tools already fill it, so 0% is a reading nobody took.
-        title: ctxPercent === undefined ? 'ctx: no reading' : `ctx: ${ctxPercent}% used`,
-        percent: ctxPercent ?? 0,
-        level: ctxLevel ?? 0,
-        figure: ctxPercent === undefined ? '—' : `${ctxPercent}%`,
-        detail: ctxDetail,
+        title: ctxPercent === undefined ? 'ctx: no reading' : `ctx: ${countdown ?? `${ctxPercent}% used`}`,
+        percent: inContext === undefined || compactAt === undefined ? (ctxPercent ?? 0) : (100 * inContext) / compactAt,
+        // A compaction ends nothing, so it never reads red; with auto-compact off the window's end does.
+        tone: countdown === undefined ? tone(ctxPercent ?? 0) : isNearCompact ? 'hot' : 'calm',
+        figure: countdown ?? (ctxPercent === undefined ? '—' : `${ctxPercent}%`),
+        detail: countdown !== undefined || inContext === undefined ? '' : `${tokens(inContext)}/${tokens(ctxWindow)}`,
         moved: '',
         extra: [
-          ...(compactPercent === undefined ? [] : [line('auto-compact', `${compactPercent}%`)]),
+          ...(inContext === undefined ? [] : [line('in context', tokens(inContext))]),
+          // No breakdown says nothing about auto-compact; one without a threshold says it is off.
+          ...(detail === undefined ? [] : [compactAt === undefined ? line('auto-compact', 'off') : line('auto-compact at', tokens(compactAt))]),
+          line('model window', `${tokens(ctxWindow)}${countdown === undefined ? '' : ` (${ctxPercent}% used)`}`),
           // Plain, as on a window with no reading: a grey square here would read as one more category.
           ...(ctxPercent === undefined ? [line('new number', 'after next message')] : []),
           ...(fallback === undefined ? [] : [line('answered by', fallback, true)]),
@@ -377,7 +385,7 @@ export const register: Register = on => {
           size: tokens(p.tokens),
           color: CONTEXT_SWATCH[rank] ?? CONTEXT_SWATCH_REST,
         })),
-        marks: compactPercent === undefined ? [] : [{ percent: compactPercent, color: COMPACT_TICK }],
+        marks: [],
       },
       ...current.rateLimits.map(limit => {
         const label = labelOf(limit.kind)
@@ -388,7 +396,7 @@ export const register: Register = on => {
             label,
             title: `${label}: reset`,
             percent: 0,
-            level: 0,
+            tone: 'calm' as const,
             // The window is the account's: other sessions may have spent since the reset, so no figure until a reading.
             figure: '—',
             detail: 'reset',
@@ -413,7 +421,7 @@ export const register: Register = on => {
           // Plain words, every card line as `name: value` (`~` for an estimate): many readers do not have English first.
           title: `${label}: ${used}% used`,
           percent: used,
-          level: used,
+          tone: tone(used),
           figure: `${used}%`,
           detail: reset,
           moved,
@@ -436,7 +444,7 @@ export const register: Register = on => {
           label,
           title: `${label}: no reading`,
           percent: 0,
-          level: 0,
+          tone: 'calm' as const,
           figure: '—',
           detail: '',
           moved: '',
@@ -462,12 +470,12 @@ export const register: Register = on => {
       const { Box, Text } = $.ui.resolve(e)
       const pieces = (dropped: number) =>
         [
-          // In front of ctx, whose window is that model's; never dropped, it is the exception the line exists to show.
+          // Never dropped: it is the exception the line exists to show.
           { key: 'fallback', text: fallback ?? '', color: 'warning' as const, dim: false },
           { key: 'fallback:dot', text: fallback === undefined ? '' : ' · ', color: undefined, dim: true },
           ...meters.flatMap((m, i) => [
             { key: `${m.key}:label`, text: `${i > 0 ? ' · ' : ''}${m.label} `, color: undefined, dim: true },
-            { key: `${m.key}:figure`, text: m.figure, color: TEXT_COLOR[tone(m.level)], dim: tone(m.level) === 'calm' },
+            { key: `${m.key}:figure`, text: m.figure, color: TEXT_COLOR[m.tone], dim: m.tone === 'calm' },
             { key: `${m.key}:moved`, text: m.moved && dropped < DROP.moved ? ` ${m.moved}` : '', color: undefined, dim: true },
             {
               key: `${m.key}:detail`,
@@ -546,16 +554,16 @@ export const register: Register = on => {
         {/* The row is full, so a fallback colours ctx's label and names the model in its card. */}
         {m.key === 'ctx' && fallback !== undefined ? <Text color="warning">{m.label}</Text> : <Text dimColor>{m.label}</Text>}
         <Svg
-          source={bar(m.percent, m.marks, width, m.level)}
+          source={bar(m.percent, m.marks, width, m.tone)}
           alt={[m.title, ...m.extra.map(l => l.text), ...m.parts.map(p => `${p.name} about ${p.size}`)].filter(Boolean).join(' · ')}
           width={width}
           height={BAR.tick}
         />
         {/* Row figures change by themselves; with proportional digits every meter after one would shift. */}
-        {tone(m.level) === 'calm' ? (
+        {m.tone === 'calm' ? (
           <Text dimColor tabular>{m.figure}</Text>
         ) : (
-          <Text color={TEXT_COLOR[tone(m.level)]} tabular>{m.figure}</Text>
+          <Text color={TEXT_COLOR[m.tone]} tabular>{m.figure}</Text>
         )}
         {m.moved && <Text dimColor tabular>{m.moved}</Text>}
         {m.detail && <Text dimColor tabular>{m.detail}</Text>}
